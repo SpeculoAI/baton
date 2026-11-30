@@ -21,7 +21,7 @@ For a single one-shot handoff, use `baton-rescue`. Its sections "The command", "
 
 Call it as `baton <command> ...`. If `baton` is not on PATH, run `/baton:setup` and stop. Every command prints one JSON object. The same operations exist as MCP tools; use MCP only when the host cannot run shell commands.
 
-This skill expects baton **0.8.2** or newer. Run `baton version` once before the first job. If it prints an older version, or the MCP tools lack `task_diff` / `task_apply`, stop and tell the user to run `npm install -g @speculoai/baton@latest` and start a new session. Do not try flags the old CLI does not know.
+This skill expects baton **0.8.3** or newer. Run `baton version` once before the first job. If it prints an older version, or the MCP tools lack `task_diff` / `task_apply`, stop and tell the user to run `npm install -g @speculoai/baton@latest` and start a new session. Do not try flags the old CLI does not know.
 
 ## Who orchestrates
 
