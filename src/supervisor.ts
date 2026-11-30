@@ -14,6 +14,15 @@ import { summarizeEvents, turnUsage } from "./metrics.ts";
 import type { CheckResult, EventData, TaskStatus, TurnUsage } from "./types.ts";
 const CHECK_TAIL = 4000;
 const QUOTA_PHRASES = ["usage limit", "quota exceeded", "rate limit"];
+const MODEL_UNAVAILABLE_PATTERNS = [
+  /model\b[^\n]{0,80}\bnot supported/i,
+  /not supported when using codex/i,
+  /model metadata for\b[^\n]{0,80}\bnot found/i,
+  /cannot use this model/i,
+  /\b(?:unknown|unsupported|invalid)\s+model\b(?!\s+(?:context|format|type|config|configuration|file|path|weights?|parameters?|options?)\b)/i,
+  /\bmodel\s+(?:id\s+|name\s+)?(?:['"`][^'"`\n]+['"`]\s+)?not found\b/i,
+  /\bno such model\b/i,
+];
 
 function withoutHtml(text: string) {
   return String(text || "")
@@ -45,6 +54,11 @@ function terminalReason(text: string) {
 function isQuotaFailure(text: string) {
   const hay = String(text || "").toLowerCase();
   return QUOTA_PHRASES.some((phrase) => hay.includes(phrase));
+}
+
+function isModelUnavailable(text: string) {
+  const hay = String(text || "");
+  return MODEL_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(hay));
 }
 
 function lastMatchingLine(text: string, matches: (line: string) => boolean) {
@@ -167,6 +181,7 @@ export async function supervise(id: string): Promise<void> {
   let stderr = "";
   let terminalError = "";
   let message = "";
+  let streamModel: string | null = null;
   let code: number | null = null;
   let spec;
   let lastMessageCreated = false;
@@ -221,6 +236,8 @@ export async function supervise(id: string): Promise<void> {
       reader.on("line", (line) => {
         const session = stream === "stdout" ? adapter.sessionIdFrom(line) : null;
         if (session) meta.session_id = session;
+        const modelFromLine = stream === "stdout" ? adapter.modelFrom?.(line) : null;
+        if (modelFromLine) streamModel = modelFromLine;
         const events = stream === "stdout" ? adapter.parseLine(line) : null;
         if (events === null) {
           if (stream === "stdout") rawStdout = `${rawStdout}${line}\n`.slice(-2_000_000);
@@ -272,8 +289,32 @@ export async function supervise(id: string): Promise<void> {
     final = "not_authenticated";
     summary = lastMatchingLine(raw, (line) => adapter.isAuthFailure(line)) || withoutHtml(stderr) || withoutHtml(rawStdout);
   }
+  else if (code !== 0 && isModelUnavailable(terminalError)) {
+    final = "failed";
+    summary = terminalError;
+    meta.failure_reason = "model_unavailable";
+  }
+  else if (code !== 0 && isModelUnavailable(raw)) {
+    final = "failed";
+    const modelLine = lastMatchingLine(raw, isModelUnavailable);
+    summary = terminalReason(modelLine) || modelLine || summary;
+    meta.failure_reason = "model_unavailable";
+  }
   else if (marker?.kind === "decision") { final = "needs_input"; meta.decision = { question: marker.question, options: marker.options }; summary = marker.question; }
   else if (code === 0) { final = "success"; summary = marker?.kind === "result" ? marker.summary : message || stdout; }
+  if (final === "quota_exceeded") {
+    meta.hint = meta.session_id
+      ? "Quota or rate limit reached; retry with reply after quota resets, or switch target."
+      : "Quota or rate limit reached; start a new task after quota resets, or switch target.";
+  } else if (final === "not_authenticated") {
+    meta.hint = meta.session_id
+      ? `CLI is not authenticated; log in to ${meta.target}, then resume with reply.`
+      : `CLI is not authenticated; log in to ${meta.target}, then start a new task.`;
+  } else if (meta.failure_reason === "model_unavailable") {
+    meta.hint = meta.session_id
+      ? 'Model unavailable; retry with reply --model <id> (or --model "" for CLI default), or switch target.'
+      : "Model unavailable; start a new task with a different --model or --target.";
+  }
   meta.summary = redact(summary).slice(-8192);
   meta.status = final;
   const after = gitSnapshot(meta.cwd);
@@ -289,6 +330,16 @@ export async function supervise(id: string): Promise<void> {
   }
   turn.activity = activity;
   turn.usage = turnUsage(adapter, usage, previousRaw);
+  const argModel = spec?.modelArg || meta.model_argv || null;
+  const configModel = !streamModel && !argModel ? (adapter.defaultModel?.(process.env) ?? null) : null;
+  if (streamModel) { turn.model = streamModel; turn.model_source = "stream"; }
+  else if (argModel) { turn.model = argModel; turn.model_source = "arg"; }
+  else if (configModel) { turn.model = configModel; turn.model_source = "config"; }
+  const noGitChanges = !before || !after || (before.head === after.head && (turn.git_changes?.files_changed ?? 0) === 0);
+  if (final === "failed" && !meta.failure_reason && !stopped && meta.turn > 1 && meta.session_id && activity.tool_calls === 0 && noGitChanges) {
+    meta.failure_reason = "pre_work_failed";
+    meta.hint = "Turn failed before making tool calls or file changes; the previous session is still intact and can be resumed with reply.";
+  }
   if (meta.mode === "readonly" && final === "success") {
     if (!meta.readonly_baseline) {
       const note = "readonly: not a git directory; skipping post-run check";

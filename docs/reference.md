@@ -189,14 +189,13 @@ For the Codex desktop application:
 
 #### Cursor Agent CLI Install
 
-Cursor's official Agent CLI accepts Git repositories:
+Add the marketplace from the terminal:
 
 ```bash
 agent plugin marketplace add https://github.com/SpeculoAI/baton
-agent plugin install baton@speculoai
 ```
 
-Or in the Cursor Agent chat window:
+Then install the plugin from a Cursor Agent chat:
 
 ```text
 /add-plugin baton
@@ -471,11 +470,12 @@ baton reply <id> --as human --prompt "A"
 ```
 
 - Starts the next turn in the same conversation. `--as human` marks the words as the user's; the default `--as host` is for answers the host gives from the user's earlier instructions.
-- `reply` requires an existing session. Eligible states are `needs_input`, `success`, `scope_violation`, `readonly_violation`, `check_failed`, `quota_exceeded`, `not_authenticated`, and `failed` with `failure_reason: "supervisor_exit"`. While the job is `running`, `reply` returns `busy`.
+- `reply` requires an existing session. Eligible states are `needs_input`, `success`, `scope_violation`, `readonly_violation`, `check_failed`, `quota_exceeded`, `not_authenticated`, and `failed` with `failure_reason` in `"supervisor_exit"`, `"model_unavailable"`, or `"pre_work_failed"`. While the job is `running`, `reply` returns `busy`.
 - Pass repeatable `--scope <glob>` to replace the allowed paths and add them to the next prompt. Baton takes a fresh scope baseline from the task's Git working tree before that turn. Earlier edits already present in the baseline do not count against the new scope.
 - Pass `--scope-on-violation warn|fail` to set the policy. A policy-only reply requires an existing scope and keeps its baseline. If you replace the scope and omit the policy, Baton keeps the previous policy or defaults to `warn`.
 - Pass `--check "<cmd>"` to replace the acceptance command. An empty or whitespace-only value clears it. Changes to scope, policy, and check apply from the next turn onward.
-- Each turn's author, input, and result are stored in `turns/<n>.json`.
+- Pass `--model <id>` to override the model for future turns (`cursor`, `codex`, `claude`, or `kimi`). An empty or whitespace-only value clears the override back to the CLI default.
+- Each turn's author, input, effective `model` / `model_source`, and result are stored in `turns/<n>.json`.
 
 After `quota_exceeded` or an unexpected supervisor exit, wait for quota to reset or restore the environment, then run `baton reply <id> --prompt "继续"` if the task has a session. Baton resumes the original conversation and reuses the original worktree for an `--isolate` task. Once the task finishes successfully, run `baton apply <id>` to bring the work back. A task already recorded as `failed` by an older Baton release lacks the failure reason required for this recovery.
 

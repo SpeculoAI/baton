@@ -150,7 +150,7 @@ test("MCP task_reply updates scope, policy, and check", async (t) => {
   t.after(() => client.close());
   const { tools } = await client.listTools();
   const schema = tools.find(({ name }) => name === "task_reply")?.inputSchema;
-  for (const [key, type] of [["scope", "array"], ["scope_on_violation", "string"], ["check", "string"]]) {
+  for (const [key, type] of [["scope", "array"], ["scope_on_violation", "string"], ["check", "string"], ["model", "string"]]) {
     assert.equal((schema?.properties?.[key] as { type?: string } | undefined)?.type, type);
     assert.ok(!schema?.required?.includes(key));
   }
@@ -160,15 +160,19 @@ test("MCP task_reply updates scope, policy, and check", async (t) => {
   });
   assert.equal((await s.until(task_id)).status, "success");
   const again = await call(client, "task_reply", {
-    task_id, prompt: "next", scope: ["next.txt"], scope_on_violation: "fail", check: "exit 4",
+    task_id, prompt: "next", scope: ["next.txt"], scope_on_violation: "fail", check: "exit 4", model: "gpt-6.2-astra",
   });
   assert.deepEqual(again.scope, ["next.txt"]);
   assert.equal(again.scope_on_violation, "fail");
   assert.equal(again.check_command, "exit 4");
+  assert.equal(again.model, "gpt-6.2-astra");
+  assert.equal(again.model_argv, "gpt-6.2-astra");
   assert.match(s.turn(task_id, 2).prompt, /^\[Baton scope\][^\n]*: next\.txt\n\nnext$/);
-  const done = await s.until(task_id);
+  const done = await call(client, "task_wait", { task_ids: [task_id], wait_seconds: 10 });
   assert.equal(done.status, "check_failed");
   assert.equal(done.check?.exit_code, 4);
+  assert.equal(done.effective_model, "gpt-6.2-astra");
+  assert.equal(done.effective_model_source, "arg");
 });
 
 test("MCP task_diff / task_apply match the CLI for an --isolate task", async (t) => {

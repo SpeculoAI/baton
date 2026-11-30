@@ -58,9 +58,11 @@ test("reply -h documents file arguments and settings updates", async () => {
   const { stdout } = await run("reply", "-h");
   assert.match(stdout.split("\n")[0], /\[--file <path>\[:N\[-M\]\]\]\.\.\./);
   assert.match(stdout, /--file <path>.*repeatable.*path:N.*path:N-M.*Sensitive files/);
-  assert.match(stdout.split("\n")[0], /\[--scope <glob>\]\.\.\. \[--scope-on-violation warn\|fail\] \[--check <cmd>\]/);
+  assert.match(stdout.split("\n")[0], /\[--scope <glob>\]\.\.\. \[--scope-on-violation warn\|fail\] \[--check <cmd>\] \[--model <id>\]/);
   assert.match(stdout, /--scope <glob>.*baseline/);
   assert.match(stdout, /--check <cmd>.*clear/i);
+  assert.match(stdout, /--model <id>.*clear/i);
+  assert.match(stdout, /model_unavailable.*pre_work_failed/);
 });
 
 test("global help: no command, --help, -h and help <command>", async () => {

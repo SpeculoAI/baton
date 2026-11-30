@@ -419,3 +419,40 @@ test("kimi 2.8.0 real stream-json: tool calls and results pair up, failed Bash i
   assert.ok(kimi.isAuthFailure("error: failed to run prompt: No model configured. Run `kimi` and use /login to sign in, then retry; or set default_model in config.toml."));
   assert.ok(!kimi.isAuthFailure("error: failed to run prompt: Prompt turn ended with reason: failed"));
 });
+
+test("adapters extract effective models from streams (claude, cursor) and top-level codex config.toml", (t) => {
+  const claude = getAdapter("claude")!;
+  const cursor = getAdapter("cursor")!;
+  const codex = getAdapter("codex")!;
+
+  const claudeModels = fixture("claude-2.1.323.stream.jsonl").map((line) => claude.modelFrom?.(line)).filter(Boolean);
+  assert.equal(claudeModels.at(-1), "claude-opus-5-5");
+  assert.equal(claude.modelFrom?.("not json"), null);
+  assert.equal(claude.modelFrom?.(JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-5-5", content: [] } })), "claude-sonnet-5-5");
+
+  const cursorModels = fixture("cursor-2026.11.11.stream.jsonl").map((line) => cursor.modelFrom?.(line)).filter(Boolean);
+  assert.deepEqual(cursorModels, ["Grok 4.7 256K Extra High"]);
+  assert.equal(cursor.modelFrom?.(JSON.stringify({ type: "assistant", message: { content: [] } })), null);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "baton-codex-cfg-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.equal(codex.defaultModel?.({ CODEX_HOME: dir }), null);
+
+  fs.writeFileSync(path.join(dir, "config.toml"), [
+    "# comment",
+    'model = "gpt-6.2-sol" # inline comment',
+    "",
+    "[profiles.alt]",
+    'model = "gpt-6.2-astra"',
+  ].join("\n"));
+  assert.equal(codex.defaultModel?.({ CODEX_HOME: dir }), "gpt-6.2-sol");
+
+  fs.writeFileSync(path.join(dir, "config.toml"), [
+    "[profiles.alt]",
+    'model = "should-not-match"',
+  ].join("\n"));
+  assert.equal(codex.defaultModel?.({ CODEX_HOME: dir }), null);
+
+  fs.writeFileSync(path.join(dir, "config.toml"), "model = 'gpt-6.2-mini'\n");
+  assert.equal(codex.defaultModel?.({ CODEX_HOME: dir }), "gpt-6.2-mini");
+});

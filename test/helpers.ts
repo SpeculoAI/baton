@@ -70,7 +70,7 @@ export function sandbox(t: TestContext) {
       throw new Error(`${(error as Error).message}${survivors(home)}`);
     }
   });
-  async function run<T = TaskMeta & { liveness?: string; quiet_for_s?: number }>(...args: string[]): Promise<T> {
+  async function run<T = TaskMeta & { effective_model?: string; effective_model_source?: string; liveness?: string; quiet_for_s?: number }>(...args: string[]): Promise<T> {
     // Windows orphan cleanup may cold-start powershell (Get-CimInstance, up to 15s) on top of a 2s wait.
     const result = await exec(process.execPath, [cli, ...args], { cwd, env, timeout: process.platform === "win32" ? 20_000 : 8000 });
     return JSON.parse(result.stdout);
