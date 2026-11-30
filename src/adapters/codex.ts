@@ -1,10 +1,26 @@
 import type { Adapter, BatonEvent, EventData, TurnUsage } from "../types.ts";
 import { redact } from "../redact.ts";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { authHit, shellIntent, usageEvent, which } from "./common.ts";
 
 const AUTH = ["not logged in", "please log in", "authentication required", "codex login"];
+
+function readCodexConfigModel(env: NodeJS.ProcessEnv): string | null {
+  const home = env.CODEX_HOME?.trim() || path.join(os.homedir(), ".codex");
+  let text: string;
+  try { text = fs.readFileSync(path.join(home, "config.toml"), "utf8"); } catch { return null; }
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line.startsWith("[")) break;
+    const match = /^model\s*=\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^']*)')/.exec(line);
+    const value = (match?.[1] ?? match?.[2])?.trim();
+    if (value) return value;
+  }
+  return null;
+}
 
 function normalizeUsage(raw: TurnUsage["raw"]): Omit<TurnUsage, "raw"> | undefined {
   const { input_tokens: input, cached_input_tokens: cached_input, output_tokens: output, reasoning_output_tokens: reasoning } = raw;
@@ -29,6 +45,7 @@ export const codex: Adapter = {
   resolve(env) {
     return which(["codex"], env);
   },
+  defaultModel: readCodexConfigModel,
   build({ bin, cwd, prompt, sessionId, reasoningEffort, model, mode }) {
     const lastMessagePath = path.join(os.tmpdir(), `baton-codex-${process.pid}-${Date.now()}.txt`);
     // `-m` is accepted by both `exec` and `exec resume` (codex-cli 0.171.0).

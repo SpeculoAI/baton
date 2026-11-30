@@ -24,7 +24,7 @@ import {
   unseenRules,
 } from "./rules.ts";
 import { addWorktree, applyTree, assertNotNestedWorktree, batonWorktreeExemptPaths, diffTrees, forkPoint, headSha, netTree, removeTaskWorktree, resolveRepoRoot, staleBinWarning } from "./worktree.ts";
-import type { Author, Effort, Enforcement, RulesMode, RulesReport, ScopeOnViolation, TaskMeta, TaskMode, TaskStatus, Turn } from "./types.ts";
+import type { Author, Effort, Enforcement, FailureReason, ModelSource, RulesMode, RulesReport, ScopeOnViolation, TaskMeta, TaskMode, TaskStatus, Target, Turn } from "./types.ts";
 
 export type StartInput = {
   target: string;
@@ -128,6 +128,19 @@ function prepareTurnPrompt(cwd: string, prompt: string, files?: string[]): Pick<
   };
 }
 
+function resolveModelFields(target: Target, rawModel: string | undefined, effort: Effort | null | undefined): { model?: string; model_argv?: string } {
+  const model = rawModel?.trim() || undefined;
+  if (model && target !== "cursor" && target !== "codex" && target !== "claude" && target !== "kimi") {
+    throw new Error(`${target} does not support --model yet (cursor, codex, claude and kimi only).`);
+  }
+  let model_argv: string | undefined = target === "codex" || target === "claude" || target === "kimi" ? model : undefined;
+  if (target === "cursor") {
+    const resolved = resolveCursorModelArg(model, effort ?? null);
+    if (resolved) model_argv = resolved;
+  }
+  return { model, model_argv };
+}
+
 export async function start(input: StartInput): Promise<StartResult> {
   if (process.env.BATON_DELEGATION === "1") return { status: "failed", summary: "BATON_DELEGATION=1; refusing to delegate again." };
   if (!input.prompt?.trim()) throw new Error("prompt is missing.");
@@ -136,13 +149,7 @@ export async function start(input: StartInput): Promise<StartResult> {
   const idle = positive(input.idleTimeout ?? 600, "idle_timeout");
   const max = input.maxDuration == null ? null : positive(input.maxDuration, "max_duration");
   if (input.reasoningEffort && !["low", "medium", "high", "ultra"].includes(input.reasoningEffort)) throw new Error("Unknown effort.");
-  const model = input.model?.trim() || undefined;
-  if (model && adapter.id !== "cursor" && adapter.id !== "codex" && adapter.id !== "claude" && adapter.id !== "kimi") throw new Error(`${adapter.id} does not support --model yet (cursor, codex, claude and kimi only).`);
-  let model_argv: string | undefined = adapter.id === "codex" || adapter.id === "claude" || adapter.id === "kimi" ? model : undefined;
-  if (adapter.id === "cursor") {
-    const resolved = resolveCursorModelArg(model, input.reasoningEffort ?? null);
-    if (resolved) model_argv = resolved;
-  }
+  const { model, model_argv } = resolveModelFields(adapter.id, input.model, input.reasoningEffort);
   const modeFields = resolveReadonlyEnforcement(adapter, input.mode, input.allowWeak);
   resolveWriteSafety(input.mode, input.isolate, input.allowDirty);
   const cwd = path.resolve(input.cwd || process.env.BATON_CWD || process.cwd());
@@ -287,6 +294,8 @@ async function launchTurn(meta: TaskMeta): Promise<TaskMeta> {
 }
 
 export type TaskView = TaskMeta & Pick<Turn, "git_changes" | "activity" | "usage"> & {
+  effective_model?: string;
+  effective_model_source?: ModelSource;
   liveness?: "active" | "quiet" | "orphaned";
   quiet_for_s?: number;
 };
@@ -294,8 +303,14 @@ export type TaskView = TaskMeta & Pick<Turn, "git_changes" | "activity" | "usage
 // Let hosts read the terminal view without opening turns/<n>.json.
 function finished(meta: TaskMeta): TaskView {
   try {
-    const { git_changes, activity, usage } = readTurn(meta.task_id, meta.turn);
-    return { ...meta, git_changes, activity, usage };
+    const { git_changes, activity, usage, model, model_source } = readTurn(meta.task_id, meta.turn);
+    return {
+      ...meta,
+      git_changes,
+      activity,
+      usage,
+      ...(model ? { effective_model: model, ...(model_source ? { effective_model_source: model_source } : {}) } : {}),
+    };
   } catch { return meta; }
 }
 
@@ -466,12 +481,14 @@ export async function wait(ids: string[], seconds = 50): Promise<TaskView | { st
   }
 }
 
+const RECOVERABLE_FAILURES = new Set<FailureReason>(["supervisor_exit", "model_unavailable", "pre_work_failed"]);
+
 export async function reply(
   id: string,
   prompt: string,
   author: Author = "host",
   files?: string[],
-  options?: { scope?: string[]; scopeOnViolation?: ScopeOnViolation; check?: string },
+  options?: { scope?: string[]; scopeOnViolation?: ScopeOnViolation; check?: string; model?: string },
 ): Promise<TaskMeta | { task_id: string; status: "busy"; summary: string }> {
   taskDir(id);
   if (process.env.BATON_DELEGATION === "1") throw new Error("BATON_DELEGATION=1; refusing to delegate again.");
@@ -486,8 +503,8 @@ export async function reply(
   try {
     const meta = readMeta(id)!;
     if (meta.status === "running") return busy;
-    const supervisorFailed = meta.status === "failed" && meta.failure_reason === "supervisor_exit";
-    if (!supervisorFailed && !["success", "needs_input", "scope_violation", "readonly_violation", "check_failed", "quota_exceeded", "not_authenticated"].includes(meta.status)) throw new Error(`Cannot continue a task in status ${meta.status}.`);
+    const recoverableFailure = meta.status === "failed" && Boolean(meta.failure_reason && RECOVERABLE_FAILURES.has(meta.failure_reason));
+    if (!recoverableFailure && !["success", "needs_input", "scope_violation", "readonly_violation", "check_failed", "quota_exceeded", "not_authenticated"].includes(meta.status)) throw new Error(`Cannot continue a task in status ${meta.status}.`);
     if (!meta.session_id) throw new Error("No session_id; cannot resume the session.");
     if (!getAdapter(meta.target)?.resolve(process.env)) throw new Error(`${meta.target} is not on PATH.`);
     const prepared = prepareTurnPrompt(meta.cwd, prompt, files);
@@ -495,10 +512,24 @@ export async function reply(
     delete next.decision;
     delete next.summary;
     delete next.failure_reason;
+    delete next.hint;
     delete next.warning;
     delete next.scope_violations;
     delete next.readonly_violations;
     delete next.check;
+
+    if (options?.model !== undefined) {
+      const trimmed = options.model.trim();
+      if (trimmed) {
+        const resolved = resolveModelFields(meta.target, trimmed, meta.reasoning_effort);
+        next.model = resolved.model;
+        if (resolved.model_argv !== undefined) next.model_argv = resolved.model_argv;
+        else delete next.model_argv;
+      } else {
+        delete next.model;
+        delete next.model_argv;
+      }
+    }
 
     const requestedScope = options?.scope;
     if (requestedScope && (!requestedScope.length || requestedScope.some((glob) => !glob.trim()))) {

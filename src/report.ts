@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import spawn from "cross-spawn";
 import { redact } from "./redact.ts";
-import { readMeta, taskDir } from "./store.ts";
+import { readMeta, readStoredTurn, taskDir } from "./store.ts";
 import { agents } from "./tasks.ts";
 import type { BatonEvent, TaskMeta } from "./types.ts";
 
@@ -117,6 +117,17 @@ function makeIssueUrl(title: string, labels: string[], body: string, shortBody: 
   return full.length <= MAX_URL_LEN ? full : make(shortBody);
 }
 
+function readTurnModels(meta: TaskMeta): string | undefined {
+  const entries: string[] = [];
+  for (let n = 1; n <= meta.turn; n++) {
+    const turn = readStoredTurn(meta.task_id, n);
+    if (!turn?.model) continue;
+    const model = sanitize(turn.model, meta.cwd);
+    entries.push(`t${n}: ${model}${turn.model_source ? ` (${turn.model_source})` : ""}`);
+  }
+  return entries.length ? entries.join(", ") : undefined;
+}
+
 export function buildReport(taskId?: string, opts: ReportOptions = {}): DiagnosticReport {
   const meta = taskId ? readMeta(taskId) : null;
   if (taskId && !meta) throw new Error("No such task.");
@@ -136,7 +147,10 @@ export function buildReport(taskId?: string, opts: ReportOptions = {}): Diagnost
     const fields: [string, string | number | boolean | undefined][] = [
       ["target", meta.target],
       ["status", meta.status],
+      ["failure_reason", meta.failure_reason],
       ["turn", meta.turn],
+      ["requested_model", meta.model ? sanitize(meta.model, meta.cwd) : undefined],
+      ["turn_models", readTurnModels(meta)],
       ["mode", meta.mode],
       ["enforcement", meta.enforcement],
       ["isolated", Boolean(meta.worktree)],

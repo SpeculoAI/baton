@@ -175,3 +175,65 @@ test("CLI baton report prints markdown and issue url without task_id, and reject
     (error: { stdout: string }) => /No such task/.test(JSON.parse(error.stdout).summary),
   );
 });
+
+test("buildReport includes failure_reason, requested_model, and per-turn effective models when present", (t) => {
+  const s = sandbox(t);
+  const prevHome = process.env.BATON_HOME;
+  process.env.BATON_HOME = s.home;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.BATON_HOME;
+    else process.env.BATON_HOME = prevHome;
+  });
+
+  const now = new Date().toISOString();
+  const id = randomUUID();
+  writeMeta({
+    task_id: id,
+    target: "codex",
+    cwd: s.cwd,
+    created_at: now,
+    updated_at: now,
+    status: "failed",
+    failure_reason: "model_unavailable",
+    model: "gpt-6.2-astra",
+    turn: 2,
+    session_id: "sess-1",
+    idle_timeout_s: 600,
+    max_duration_s: null,
+    supervisor_pid: null,
+    child_pid: null,
+    heartbeat_at: now,
+    last_event_at: now,
+    summary: "The 'gpt-6.2-sol' model is not supported",
+  });
+  writeTurn(id, { turn: 1, author: "host", prompt: "p1", status: "success", model: "gpt-6.2-sol", model_source: "config" });
+  writeTurn(id, { turn: 2, author: "host", prompt: "p2", status: "failed", model: "gpt-6.2-astra", model_source: "arg" });
+
+  const rep = buildReport(id);
+  assert.match(rep.markdown, /- failure_reason: model_unavailable/);
+  assert.match(rep.markdown, /- requested_model: gpt-6\.2-astra/);
+  assert.match(rep.markdown, /- turn_models: t1: gpt-6\.2-sol \(config\), t2: gpt-6\.2-astra \(arg\)/);
+
+  // Older task without model fields or turn files omits those lines cleanly.
+  const bareId = randomUUID();
+  writeMeta({
+    task_id: bareId,
+    target: "codex",
+    cwd: s.cwd,
+    created_at: now,
+    updated_at: now,
+    status: "success",
+    turn: 1,
+    session_id: "sess-2",
+    idle_timeout_s: 600,
+    max_duration_s: null,
+    supervisor_pid: null,
+    child_pid: null,
+    heartbeat_at: now,
+    last_event_at: now,
+  });
+  const bareRep = buildReport(bareId);
+  assert.ok(!bareRep.markdown.includes("- failure_reason:"));
+  assert.ok(!bareRep.markdown.includes("- requested_model:"));
+  assert.ok(!bareRep.markdown.includes("- turn_models:"));
+});

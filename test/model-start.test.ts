@@ -158,3 +158,47 @@ test("kimi --model is written to meta; reply resumes the session with -S and pas
   assert.equal(argv[argv.indexOf("-S") + 1], "session_fake-1");
   assert.equal(argv[argv.indexOf("-m") + 1], "kimi-code/kimi-for-coding");
 });
+
+test("reply --model overrides and clears model; unsupported target rejects reply --model", async (t) => {
+  const s = sandbox(t);
+  const argsFile = path.join(s.home, "args.txt");
+  s.env.FAKE_ARGS_FILE = argsFile;
+  const started = await s.run("start", "--target", "codex", "--prompt", "hi", "--model", "gpt-6.2-sol");
+  await s.until(started.task_id);
+
+  // Override model on turn 2.
+  const t2 = await s.run("reply", started.task_id, "--prompt", "switch", "--model", "gpt-6.2-astra");
+  assert.equal(t2.model, "gpt-6.2-astra");
+  assert.equal(t2.model_argv, "gpt-6.2-astra");
+  await s.until(started.task_id, (m) => m.turn === 2 && m.status !== "running");
+  const view2 = await s.run("status", started.task_id);
+  let argv = fs.readFileSync(argsFile, "utf8").trimEnd().split("\n");
+  assert.equal(argv[argv.indexOf("-m") + 1], "gpt-6.2-astra");
+  assert.equal(view2.effective_model, "gpt-6.2-astra");
+  assert.equal(view2.effective_model_source, "arg");
+
+  // Clear model on turn 3 with --model "".
+  const t3 = await s.run("reply", started.task_id, "--prompt", "default", "--model", "");
+  assert.equal("model" in t3, false);
+  assert.equal("model_argv" in t3, false);
+  await s.until(started.task_id, (m) => m.turn === 3 && m.status !== "running");
+  argv = fs.readFileSync(argsFile, "utf8").trimEnd().split("\n");
+  assert.equal(argv.includes("-m"), false);
+
+  // Unsupported target rejects reply --model without advancing turn.
+  fs.writeFileSync(s.fixture, [
+    JSON.stringify({ event: "init", conversation_id: "agy-conv-1" }),
+    JSON.stringify({ event: "result", result: { conversation_id: "agy-conv-1", status: "SUCCESS", response: "ok" } }),
+  ].join("\n") + "\n");
+  const agyTask = await s.run("start", "--target", "agy", "--prompt", "hi");
+  await s.until(agyTask.task_id);
+  await assert.rejects(
+    () => s.run("reply", agyTask.task_id, "--prompt", "next", "--model", "gemini-4"),
+    (err: NodeJS.ErrnoException & { stdout?: string }) => {
+      const body = JSON.parse(err.stdout || "{}") as { summary?: string };
+      assert.match(body.summary || "", /not support --model/i);
+      return true;
+    },
+  );
+  assert.equal(s.meta(agyTask.task_id).turn, 1);
+});

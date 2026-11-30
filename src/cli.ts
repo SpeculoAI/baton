@@ -83,6 +83,7 @@ async function main(): Promise<void> {
       scope: values.scope,
       scopeOnViolation: values["scope-on-violation"] as ScopeOnViolation | undefined,
       check: values.check,
+      model: values.model,
     });
     if ((result as { status: string }).status !== "running") process.exitCode = 1;
   } else if (command === "wait") {

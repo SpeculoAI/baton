@@ -1,6 +1,8 @@
 export type Target = "codex" | "claude" | "agy" | "cursor" | "kimi";
 export type Effort = "low" | "medium" | "high" | "ultra";
 export type TaskStatus = "running" | "needs_input" | "success" | "failed" | "timed_out" | "cancelled" | "not_installed" | "not_authenticated" | "quota_exceeded" | "scope_violation" | "readonly_violation" | "check_failed";
+export type FailureReason = "supervisor_exit" | "model_unavailable" | "pre_work_failed";
+export type ModelSource = "stream" | "arg" | "config";
 /** Result of the `--check` command Baton ran after a successful turn. `status` is absent when the check was cancelled. */
 export type CheckResult = { command: string; status?: "passed" | "failed" | "timed_out"; exit_code: number | null; duration_ms: number; output_tail: string };
 export type Author = "host" | "human";
@@ -75,7 +77,8 @@ export type TaskMeta = {
   last_event_at: string | null;
   decision?: { question: string; options: string[] };
   summary?: string;
-  failure_reason?: "supervisor_exit";
+  failure_reason?: FailureReason;
+  hint?: string;
   warning?: string;
   /** Set when start bypassed the dirty-tree guard via --allow-dirty. */
   allow_dirty?: boolean;
@@ -149,6 +152,8 @@ export type Adapter = {
   }): SpawnSpec;
   parseLine(line: string): BatonEvent[] | null;
   sessionIdFrom(line: string): string | null;
+  modelFrom?(line: string): string | null;
+  defaultModel?(env: NodeJS.ProcessEnv): string | null;
   isAuthFailure(text: string): boolean;
 };
 export type GitChanges = { files_changed: number; insertions: number; deletions: number; diff_stat: string };
@@ -157,6 +162,8 @@ export type Turn = {
   excerpts?: string[];
   /** The agent's full last message of this turn (redacted); `baton result` prints it. */
   final_message?: string;
+  model?: string;
+  model_source?: ModelSource;
   check?: CheckResult;
   activity?: TurnActivity;
   usage?: TurnUsage;

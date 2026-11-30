@@ -68,6 +68,10 @@ export const cursor: Adapter = {
     const obj = parse(line);
     return obj?.type === "system" && obj.subtype === "init" && typeof obj.session_id === "string" ? obj.session_id : null;
   },
+  modelFrom(line) {
+    const obj = parse(line);
+    return obj?.type === "system" && obj.subtype === "init" && typeof obj.model === "string" && obj.model.trim() ? obj.model.trim() : null;
+  },
   parseLine(line) {
     const obj = parse(line);
     if (!obj || typeof obj !== "object" || typeof obj.type !== "string") return null;

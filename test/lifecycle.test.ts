@@ -591,3 +591,191 @@ test("a supervisor that exits before it is ready fails start at once, not at the
   });
   assert.ok(performance.now() - begin < 5000);
 });
+
+test("startup failures classify model_unavailable and pre_work_failed with hints while preserving quota/auth precedence", async (t) => {
+  const s = sandbox(t);
+  // Codex turn 1 succeeds, turn 2 fails immediately with #116 model-unsupported error.
+  const first = await s.run("start", "--target", "codex", "--prompt", "turn 1");
+  await s.until(first.task_id);
+  fs.writeFileSync(s.fixture, [
+    JSON.stringify({ type: "error", message: "Model metadata for `gpt-6.2-sol` not found. Defaulting to fallback metadata." }),
+    JSON.stringify({ type: "turn.failed", error: { message: "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account." } }),
+  ].join("\n") + "\n");
+  s.env.FAKE_EXIT = "1";
+  await s.run("reply", first.task_id, "--prompt", "turn 2");
+  const modelErr = await s.until(first.task_id, (m) => m.turn === 2 && m.status !== "running");
+  assert.equal(modelErr.status, "failed");
+  assert.equal(modelErr.failure_reason, "model_unavailable");
+  assert.match(modelErr.hint ?? "", /reply --model/i);
+
+  // Turn 1 model_unavailable without a session_id suggests starting a new task, not reply.
+  fs.writeFileSync(s.fixture, JSON.stringify({ type: "turn.failed", error: { message: "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account." } }) + "\n");
+  const noSessModel = await s.run("start", "--target", "codex", "--prompt", "turn 1 bad model");
+  const noSessDone = await s.until(noSessModel.task_id);
+  assert.equal(noSessDone.status, "failed");
+  assert.equal(noSessDone.session_id, null);
+  assert.equal(noSessDone.failure_reason, "model_unavailable");
+  assert.match(noSessDone.hint ?? "", /start a new task/i);
+  assert.doesNotMatch(noSessDone.hint ?? "", /reply/i);
+
+  // Unrelated "model ... not found" file/config errors must not false-positive as model_unavailable.
+  fs.writeFileSync(s.fixture, JSON.stringify({ type: "turn.failed", error: { message: "model configuration file not found" } }) + "\n");
+  const fpTask = await s.run("start", "--target", "codex", "--prompt", "fp");
+  const fpDone = await s.until(fpTask.task_id);
+  assert.equal(fpDone.status, "failed");
+  assert.equal(fpDone.failure_reason, undefined);
+
+  // Quota takes precedence over model_unavailable when both appear.
+  s.env.FAKE_EXIT = "1";
+  fs.writeFileSync(s.fixture, JSON.stringify({ type: "turn.failed", error: { message: "Usage limit reached; model not supported" } }) + "\n");
+  const quotaTask = await s.run("start", "--target", "codex", "--prompt", "quota");
+  const quotaDone = await s.until(quotaTask.task_id);
+  assert.equal(quotaDone.status, "quota_exceeded");
+  assert.equal(quotaDone.failure_reason, undefined);
+  assert.match(quotaDone.hint ?? "", /quota/i);
+
+  // Auth takes precedence over model_unavailable.
+  fs.writeFileSync(s.fixture, JSON.stringify({ type: "turn.failed", error: { message: "Please log in; unknown model" } }) + "\n");
+  const authTask = await s.run("start", "--target", "codex", "--prompt", "auth");
+  const authDone = await s.until(authTask.task_id);
+  assert.equal(authDone.status, "not_authenticated");
+  assert.equal(authDone.failure_reason, undefined);
+  assert.match(authDone.hint ?? "", /log in to codex/i);
+
+  // Reply turn with 0 tool calls & 0 git changes and generic error -> pre_work_failed.
+  s.env.FAKE_EXIT = "0";
+  fs.writeFileSync(s.fixture, `${JSON.stringify({ type: "thread.started", thread_id: "thread-prework" })}\n${JSON.stringify({ type: "turn.completed" })}\n`);
+  const pre = await s.run("start", "--target", "codex", "--prompt", "turn 1");
+  await s.until(pre.task_id);
+  s.env.FAKE_EXIT = "1";
+  fs.writeFileSync(s.fixture, `${JSON.stringify({ type: "turn.failed", error: { message: "temporary gateway hiccup" } })}\n`);
+  await s.run("reply", pre.task_id, "--prompt", "turn 2");
+  const preDone = await s.until(pre.task_id, (m) => m.turn === 2 && m.status !== "running");
+  assert.equal(preDone.status, "failed");
+  assert.equal(preDone.failure_reason, "pre_work_failed");
+  assert.match(preDone.hint ?? "", /reply/i);
+
+  // Reply turn that already executed a tool call before failing -> NOT pre_work_failed.
+  s.env.FAKE_EXIT = "0";
+  fs.writeFileSync(s.fixture, `${JSON.stringify({ type: "thread.started", thread_id: "thread-worked" })}\n${JSON.stringify({ type: "turn.completed" })}\n`);
+  const worked = await s.run("start", "--target", "codex", "--prompt", "turn 1");
+  await s.until(worked.task_id);
+  s.env.FAKE_EXIT = "1";
+  fs.writeFileSync(s.fixture, [
+    JSON.stringify({ type: "item.started", item: { id: "i1", type: "command_execution", command: "echo hi" } }),
+    JSON.stringify({ type: "turn.failed", error: { message: "mid-turn crash" } }),
+  ].join("\n") + "\n");
+  await s.run("reply", worked.task_id, "--prompt", "turn 2");
+  const workedDone = await s.until(worked.task_id, (m) => m.turn === 2 && m.status !== "running");
+  assert.equal(workedDone.status, "failed");
+  assert.equal(workedDone.failure_reason, undefined);
+});
+
+test("each turn records effective model with source priority stream > arg > config without mutating meta.model", async (t) => {
+  const s = sandbox(t);
+  const codexHome = path.join(s.home, "codex-home");
+  fs.mkdirSync(codexHome, { recursive: true });
+  fs.writeFileSync(path.join(codexHome, "config.toml"), 'model = "gpt-6.2-sol"\n');
+  s.env.CODEX_HOME = codexHome;
+
+  // Codex without --model -> config
+  const cfgTask = await s.run("start", "--target", "codex", "--prompt", "hi");
+  const cfgDone = await s.until(cfgTask.task_id);
+  assert.equal(cfgDone.model, undefined);
+  assert.equal(s.turn(cfgTask.task_id, 1).model, "gpt-6.2-sol");
+  assert.equal(s.turn(cfgTask.task_id, 1).model_source, "config");
+
+  // Codex with --model -> arg beats config
+  const argTask = await s.run("start", "--target", "codex", "--prompt", "hi", "--model", "gpt-6.2-astra");
+  await s.until(argTask.task_id);
+  assert.equal(s.meta(argTask.task_id).model, "gpt-6.2-astra");
+  assert.equal(s.turn(argTask.task_id, 1).model, "gpt-6.2-astra");
+  assert.equal(s.turn(argTask.task_id, 1).model_source, "arg");
+
+  // Claude with stream init model -> stream beats arg and does not mutate meta.model
+  fs.writeFileSync(s.fixture, [
+    JSON.stringify({ type: "system", subtype: "init", session_id: "claude-s1", model: "claude-opus-5-5" }),
+    JSON.stringify({ type: "assistant", message: { model: "claude-opus-5-5", content: [{ type: "text", text: "ok" }] } }),
+    JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok" }),
+  ].join("\n") + "\n");
+  const streamTask = await s.run("start", "--target", "claude", "--prompt", "hi");
+  await s.until(streamTask.task_id);
+  assert.equal(s.meta(streamTask.task_id).model, undefined);
+  assert.equal(s.turn(streamTask.task_id, 1).model, "claude-opus-5-5");
+  assert.equal(s.turn(streamTask.task_id, 1).model_source, "stream");
+});
+
+test("reply resumes model_unavailable (with --model) and pre_work_failed, while rejecting post-work failures (#116)", async (t) => {
+  const s = sandbox(t);
+  const codexHome = path.join(s.home, "codex-home");
+  fs.mkdirSync(codexHome, { recursive: true });
+  fs.writeFileSync(path.join(codexHome, "config.toml"), 'model = "gpt-6.2-sol"\n');
+  s.env.CODEX_HOME = codexHome;
+
+  // Turn 1 succeeds with config model.
+  const first = await s.run("start", "--target", "codex", "--prompt", "turn 1");
+  await s.until(first.task_id);
+  const view1 = await s.run("status", first.task_id);
+  assert.equal(view1.model, undefined);
+  assert.equal(view1.effective_model, "gpt-6.2-sol");
+  assert.equal(view1.effective_model_source, "config");
+
+  // Turn 2 fails immediately with #116 model unsupported.
+  fs.writeFileSync(s.fixture, [
+    JSON.stringify({ type: "error", message: "Model metadata for `gpt-6.2-sol` not found." }),
+    JSON.stringify({ type: "turn.failed", error: { message: "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account." } }),
+  ].join("\n") + "\n");
+  s.env.FAKE_EXIT = "1";
+  await s.run("reply", first.task_id, "--prompt", "turn 2");
+  const done2 = await s.until(first.task_id, (m) => m.turn === 2 && m.status !== "running");
+  assert.equal(done2.status, "failed");
+  assert.equal(done2.failure_reason, "model_unavailable");
+  assert.match(done2.hint ?? "", /reply --model/i);
+
+  // Turn 3 resumes the same session with --model override and succeeds.
+  const argsFile = path.join(s.home, "args.txt");
+  s.env.FAKE_ARGS_FILE = argsFile;
+  s.env.FAKE_EXIT = "0";
+  fs.writeFileSync(s.fixture, `${JSON.stringify({ type: "turn.completed" })}\n`);
+  await s.run("reply", first.task_id, "--prompt", "turn 3", "--model", "gpt-6.2-astra");
+  await s.until(first.task_id, (m) => m.turn === 3 && m.status !== "running");
+  const done3 = await s.run("status", first.task_id);
+  assert.equal(done3.status, "success");
+  assert.equal(done3.failure_reason, undefined);
+  assert.equal(done3.hint, undefined);
+  assert.equal(done3.model, "gpt-6.2-astra");
+  assert.equal(done3.effective_model, "gpt-6.2-astra");
+  assert.equal(done3.effective_model_source, "arg");
+  const argv = fs.readFileSync(argsFile, "utf8").trimEnd().split("\n");
+  assert.deepEqual(argv.slice(0, 2), ["exec", "resume"]);
+  assert.equal(argv[argv.indexOf("-m") + 1], "gpt-6.2-astra");
+
+  // Turn 4 fails before any tool call with generic error -> pre_work_failed -> turn 5 resumes.
+  s.env.FAKE_EXIT = "1";
+  fs.writeFileSync(s.fixture, `${JSON.stringify({ type: "turn.failed", error: { message: "transient error" } })}\n`);
+  await s.run("reply", first.task_id, "--prompt", "turn 4");
+  const done4 = await s.until(first.task_id, (m) => m.turn === 4 && m.status !== "running");
+  assert.equal(done4.failure_reason, "pre_work_failed");
+  s.env.FAKE_EXIT = "0";
+  fs.writeFileSync(s.fixture, `${JSON.stringify({ type: "turn.completed" })}\n`);
+  await s.run("reply", first.task_id, "--prompt", "turn 5");
+  const done5 = await s.until(first.task_id, (m) => m.turn === 5 && m.status !== "running");
+  assert.equal(done5.status, "success");
+  assert.equal(done5.failure_reason, undefined);
+  assert.equal(done5.hint, undefined);
+
+  // Turn 6 runs a tool call then fails -> ordinary terminal failed, reply rejected.
+  s.env.FAKE_EXIT = "1";
+  fs.writeFileSync(s.fixture, [
+    JSON.stringify({ type: "item.started", item: { id: "i1", type: "command_execution", command: "echo hi" } }),
+    JSON.stringify({ type: "turn.failed", error: { message: "post-work crash" } }),
+  ].join("\n") + "\n");
+  await s.run("reply", first.task_id, "--prompt", "turn 6");
+  const done6 = await s.until(first.task_id, (m) => m.turn === 6 && m.status !== "running");
+  assert.equal(done6.status, "failed");
+  assert.equal(done6.failure_reason, undefined);
+  await assert.rejects(s.run("reply", first.task_id, "--prompt", "turn 7"), (err: { stdout: string }) => {
+    assert.equal(JSON.parse(err.stdout).summary, "Cannot continue a task in status failed.");
+    return true;
+  });
+});
