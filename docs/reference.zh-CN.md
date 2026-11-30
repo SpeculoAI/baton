@@ -189,14 +189,13 @@ codex plugin add baton@speculoai
 
 #### Cursor Agent CLI 终端安装
 
-Cursor 官方 Agent CLI 支持直接添加 Git 地址：
+先在终端添加市场源：
 
 ```bash
 agent plugin marketplace add https://github.com/SpeculoAI/baton
-agent plugin install baton@speculoai
 ```
 
-或者在 Cursor Agent 聊天框中输入：
+然后在 Cursor Agent 聊天框中安装插件：
 
 ```text
 /add-plugin baton
@@ -471,11 +470,12 @@ baton reply <id> --as human --prompt "选 A"
 ```
 
 - 在原会话上开下一轮。`--as human` 表示这是人说的话；主 Agent 依据用户先前指示代答时用默认的 `--as host`。
-- `reply` 需要已有会话。可续轮的状态包括 `needs_input`、`success`、`scope_violation`、`readonly_violation`、`check_failed`、`quota_exceeded`、`not_authenticated`，以及带有 `failure_reason: "supervisor_exit"` 的 `failed`。任务 `running` 时，`reply` 返回 `busy`。
+- `reply` 需要已有会话。可续轮的状态包括 `needs_input`、`success`、`scope_violation`、`readonly_violation`、`check_failed`、`quota_exceeded`、`not_authenticated`，以及带有 `failure_reason` 为 `"supervisor_exit"`、`"model_unavailable"` 或 `"pre_work_failed"` 的 `failed`。任务 `running` 时，`reply` 返回 `busy`。
 - 可重复传入 `--scope <glob>`，替换允许修改的路径，并将新范围加入下一轮提示词。Baton 在该轮开始前从任务的 Git 工作区重新取得范围基线。基线中已有的改动不计入新范围的越界检查。
 - 传入 `--scope-on-violation warn|fail` 可更改越界策略。只改策略时，任务必须已有范围，原基线继续使用。替换范围时若省略策略，则沿用原策略，未设置过时默认为 `warn`。
 - 传入 `--check "<cmd>"` 可替换验收命令。空字符串或纯空白会清除它。范围、策略和验收命令的更新从下一轮起持续生效。
-- 每一轮的作者、输入和结果都记在 `turns/<n>.json`，事后可回看。
+- 传入 `--model <id>` 可为后续轮次切换模型（`cursor`、`codex`、`claude`、`kimi`）；传空字符串或纯空白清除覆盖，回到 CLI 默认配置。
+- 每一轮的作者、输入、实际生效 `model` / `model_source` 和结果都记在 `turns/<n>.json`，事后可回看。
 
 遇到 `quota_exceeded` 或 supervisor 意外退出，等额度重置或运行环境恢复后，有会话的任务可运行 `baton reply <id> --prompt "继续"`。Baton 会在原会话继续，`--isolate` 任务也会复用原 worktree。任务成功后，照常用 `baton apply <id>` 收回隔离任务的改动。旧版 Baton 已记录为 `failed` 的任务缺少此流程所需的失败原因标记。
 
