@@ -49,9 +49,11 @@ test("install / update / uninstall commands and specs are consistent for all fiv
   assert.deepEqual(argsOf("codex", "uninstall"), [["plugin", "remove", id]]);
 
   assert.deepEqual(argsOf("cursor", "install"), [
-    ["plugin", "marketplace", "remove", "agent-plugin-agent"],
+    ["plugin", "marketplace", "remove", "https://github.com/wei292224644/agent-plugin-agent"],
     ["plugin", "marketplace", "add", REPO],
   ]);
+  assert.equal(commandsFor("cursor", "install")[0].soft, true);
+  assert.equal(commandsFor("cursor", "install")[1].soft, undefined);
   assert.deepEqual(argsOf("cursor", "update"), [["plugin", "marketplace", "update", "speculoai"]]);
   assert.deepEqual(argsOf("cursor", "uninstall"), [["plugin", "marketplace", "remove", "speculoai"]]);
 

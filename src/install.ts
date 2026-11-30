@@ -10,6 +10,7 @@ export const REPO = "https://github.com/SpeculoAI/baton";
 const PLUGIN_ID = "baton@speculoai";
 const OLD_ID = "baton@agent-plugin-agent";
 const OLD_MARKET = "agent-plugin-agent";
+const OLD_REPO = "https://github.com/wei292224644/agent-plugin-agent";
 
 export type Action = "install" | "update" | "uninstall";
 export type Step = { args: string[]; soft?: boolean };
@@ -69,7 +70,7 @@ export const HOSTS: Host[] = [
     label: "Cursor Agent CLI",
     bins: ["agent", "cursor-agent"],
     note: "Run /add-plugin baton in a Cursor chat",
-    migrate: [{ args: ["plugin", "marketplace", "remove", OLD_MARKET], soft: true }],
+    migrate: [{ args: ["plugin", "marketplace", "remove", OLD_REPO], soft: true }],
     install: [{ args: ["plugin", "marketplace", "add", REPO] }],
     update: [{ args: ["plugin", "marketplace", "update", "speculoai"] }],
     uninstall: [{ args: ["plugin", "marketplace", "remove", "speculoai"] }],
