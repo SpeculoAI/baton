@@ -11,6 +11,7 @@ The full manual: every install path, flag, status, and calling convention. For t
 ## Table of Contents
 
 - [Installation](#installation)
+  - [Distribute baton through rulesync](#distribute-baton-through-rulesync)
 - [Verify Installation](#verify-installation)
 - [Usage](#usage)
   - [Skills in the host](#skills-in-the-host)
@@ -39,7 +40,7 @@ The full manual: every install path, flag, status, and calling convention. For t
 npx @speculoai/baton install
 ```
 
-This installs the `baton` command globally and the plugin into the agent CLIs you select. In a TTY, `install` / `update` / `uninstall` show a short interactive flow (multi-select on install, progress, ✓/✗) and **do not** print the JSON blob — exit code is enough. Scripts and non-TTY runs still get one JSON object on stdout. `--only <agent>` is repeatable (`claude`, `codex`, `cursor`, `agy`, `gemini`), and `--force` reinstalls. `--dry-run` prints the commands, including update steps that may run during `install`.
+This installs the `baton` command globally and the plugin into the agent CLIs you select. You can instead distribute the skills through rulesync; see [Distribute baton through rulesync](#distribute-baton-through-rulesync). In a TTY, `install` / `update` / `uninstall` show a short interactive flow (multi-select on install, progress, ✓/✗) and **do not** print the JSON blob — exit code is enough. Scripts and non-TTY runs still get one JSON object on stdout. `--only <agent>` is repeatable (`claude`, `codex`, `cursor`, `agy`, `gemini`), and `--force` reinstalls. `--dry-run` prints the commands, including update steps that may run during `install`.
 
 `npm i -g @speculoai/baton` upgrades the CLI only. Use `baton update` or the following command to update both the CLI and the recorded host plugins.
 
@@ -69,6 +70,44 @@ baton rules init [--install project|global|skip] [--source claudecode|codexcli|c
 Non-TTY runs never prompt: pass `--install` when rulesync is missing and `--source`/`--template` when rule files exist (otherwise `status: "needs_input"`, exit 1); without `--yes` the result is `status: "previewed"`. `install --rulesync project|global|skip` answers the install question up front and also enables the step in non-TTY runs; its result appears under `rulesync` and never changes the install exit code.
 
 The per-host commands below are the same steps, run by hand.
+
+### Distribute baton through rulesync
+
+Use this when you already have a global rulesync config (`"global": true`) and want rulesync to deliver baton's skills to each agent. The default is still the per-agent plugin. Finding `rulesync` on `PATH` is not enough: a project-level config cannot install skills into the global directories, so automatic detection only looks at `~/.aiglobal`.
+
+`baton install` chooses a channel in this order:
+
+1. `--via`, when you pass it.
+2. The channel recorded in `~/.baton/installed.json`. A `rulesync_source` entry means rulesync; the recorded `dir` and `sync_command` are reused unless you pass `--rulesync-dir` or `--sync-command`.
+3. Only on a first install (`hosts` is empty and there is no `rulesync_source`), on a TTY, with no `--only` and no `--via`: if `rulesync` is on `PATH` and `~/.aiglobal` has a global config, confirm that directory; if `rulesync` is on `PATH` but that directory is missing, ask for one. Leave it empty to install plugins. `--dry-run` asks too, so the plan can be previewed. Any cancelled prompt runs no commands. An install that already recorded plugins is not asked; switch with `baton install --via rulesync --rulesync-dir ~/.aiglobal`.
+4. Otherwise, plugins. Non-TTY runs never ask.
+
+```bash
+baton install [--via <plugin|rulesync>] [--rulesync-dir <dir>] [--sync-command <cmd>]
+```
+
+- `--via <plugin|rulesync>` — install channel. `plugin` edits agent CLIs; `rulesync` updates a global `rulesync.jsonc`. Omit it to keep the recorded channel. This is not `--rulesync`.
+- `--rulesync-dir <dir>` — directory whose `rulesync.jsonc` sets `"global": true`. `~`, `~/...`, and a relative path are accepted. The record, the JSON output, and the dry-run plan store the absolute path.
+- `--sync-command <cmd>` — shell command run in `--rulesync-dir` after the ref update. Default: `rulesync install && rulesync generate`.
+- `--rulesync <project|global|skip>` — pre-answers the `rules init` prompt after a plugin install. It does not select this channel.
+
+Baton edits that `rulesync.jsonc` in place. It sets the SpeculoAI/baton source's `ref` to `v<CLI version>`. When the entry is missing it inserts `{ "source": "https://github.com/SpeculoAI/baton.git", "transport": "git", "ref": "<ref>", "skills": ["*"] }`. Comments stay, and the file is not reformatted. A version pinned in the source string (`@v…`, or `@ref:path`) is an error, and so is more than one baton entry.
+
+The sync command runs through a shell in `--rulesync-dir`. It must include `rulesync install`, or the new `ref` is never fetched. Baton never runs `rulesync install --update`. The sync times out after 10 minutes.
+
+On this channel, `baton update` does not run plugin commands. Order: `npm install -g @speculoai/baton@latest`, then `baton version`, then set `ref` to `v<that version>`, then the recorded sync command. `--skip-global` skips npm and `baton version` and uses the version of the process that is running. `--only` is rejected (`--only is not available on the rulesync channel; it syncs every target at once.`).
+
+Switching to rulesync uninstalls each recorded plugin after the sync succeeds. A detected host with no rulesync target (such as `gemini`), or whose target is outside `targets` (`"*"` covers every target; an object covers its keys), is named in a warning and does not receive the skill. `baton install --via plugin` removes `rulesync_source` only after at least one host succeeds and none fail. `baton uninstall` removes it as well. Neither command edits your `rulesync.jsonc`. Delete the SpeculoAI/baton source yourself, then delete the generated `baton-rescue`, `baton-orchestrate`, and `setup` skills in each tool's skills directory. With `"delete": false`, rulesync will not delete them.
+
+This channel does not add baton's MCP server. Put this in your rulesync MCP config:
+
+```json
+"baton": { "command": "baton", "args": ["mcp"] }
+```
+
+The skill is named `setup` here. The plugin command is `/baton:setup`. Another source can publish a skill with the same name.
+
+The record lives at `~/.baton/installed.json` as `rulesync_source` (`dir`, `sync_command`), next to `hosts`. Non-TTY output includes `channel` (`"plugin"` or `"rulesync"`) and, on this channel, `rulesync_source` (`dir`, `ref_from`, `ref_to`, `sync_command`, plus `ok` and `error` after a run).
 
 ### Prerequisites
 

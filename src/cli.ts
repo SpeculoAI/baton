@@ -4,7 +4,9 @@ import { parseArgs } from "node:util";
 import { agents, start, status, cancel, wait, reply, ls, taskCwdFilter, prune, diff, apply, result as turnResult } from "./tasks.ts";
 import { addWorktree, listWorktrees, removeWorktree } from "./worktree.ts";
 import { redact } from "./redact.ts";
-import { detectedHosts, runInstall, type Action } from "./install.ts";
+import { which } from "./adapters/common.ts";
+import { detectedHosts, hasInstallRecord, runInstall, type Action } from "./install.ts";
+import { channelPrompt, findAiglobal } from "./rulesync-channel.ts";
 import { mappedAgents, rulesInit, type InstallChoice, type RulesInitResult } from "./rulesync-setup.ts";
 import type { Author, Effort, ScopeOnViolation, TaskMode } from "./types.ts";
 import { COMMANDS, commandList, hasSubcommand, isCommand, renderHelp, wantsHelp } from "./usage.ts";
@@ -13,6 +15,12 @@ function installChoice(value: string | undefined, flag: string): InstallChoice |
   if (value === undefined) return undefined;
   if (value === "project" || value === "global" || value === "skip") return value;
   throw new Error(`${flag} must be project, global or skip.`);
+}
+
+function viaChoice(value: string | undefined): "plugin" | "rulesync" | undefined {
+  if (value === undefined) return undefined;
+  if (value === "plugin" || value === "rulesync") return value;
+  throw new Error("--via must be plugin or rulesync.");
 }
 
 async function main(): Promise<void> {
@@ -195,13 +203,38 @@ async function main(): Promise<void> {
     });
     if (positionals.length) throw new Error(`${command} takes no positional arguments.`);
     const rulesyncChoice = installChoice(values.rulesync, "--rulesync");
+    const via = viaChoice(values.via);
     const action = command as Action;
     const pretty = Boolean(process.stdin.isTTY);
-    const interactive = action === "install" && !values.only?.length && pretty;
     const dryRun = Boolean(values["dry-run"]);
     const ui = pretty ? await import("./install-ui.ts") : null;
     if (ui) ui.beginAction(action);
     let cancelled = false;
+    let channel = via;
+    let rulesyncDir = values["rulesync-dir"];
+    let syncCommand = values["sync-command"];
+    const decision = channelPrompt({
+      via,
+      hasRecord: hasInstallRecord(),
+      interactive: action === "install" && !values.only?.length && pretty,
+      rulesyncOnPath: Boolean(which(["rulesync"])),
+      aiglobal: findAiglobal(),
+    });
+    if (decision && ui) {
+      const picked = await ui.promptRulesyncChannel(decision);
+      if (!picked) {
+        cancelled = true;
+        ui.cancelAction("Install cancelled.");
+      } else if (picked.channel === "rulesync") {
+        channel = "rulesync";
+        rulesyncDir = picked.dir;
+        syncCommand = picked.syncCommand;
+      } else {
+        channel = "plugin";
+      }
+    }
+    if (cancelled) return;
+    const interactive = action === "install" && channel !== "rulesync" && !values.only?.length && pretty;
     const spin = ui && !dryRun ? ui.createSpinner() : null;
     let spinning = false;
     const ran = await runInstall({
@@ -209,6 +242,9 @@ async function main(): Promise<void> {
       only: values.only,
       force: values.force,
       skipGlobal: values["skip-global"],
+      channel,
+      rulesyncDir,
+      syncCommand,
       dryRun,
       quiet: Boolean(spin),
       selectHosts: interactive && ui
@@ -250,7 +286,7 @@ async function main(): Promise<void> {
     if (spinning) spin!.stop(ran.exitCode ? "Finished with errors" : "Done");
     let rulesync: RulesInitResult | undefined;
     const installedAgents = ran.result.hosts.filter((host) => host.ok).map((host) => host.id);
-    if (action === "install" && !dryRun && !cancelled && installedAgents.length && (rulesyncChoice || interactive)) {
+    if (ran.result.channel !== "rulesync" && action === "install" && !dryRun && !cancelled && installedAgents.length && (rulesyncChoice || interactive)) {
       try {
         rulesync = await rulesInit({
           cwd: process.cwd(), agents: installedAgents, install: rulesyncChoice,
@@ -271,6 +307,11 @@ async function main(): Promise<void> {
           for (const args of host.commands ?? []) lines.push(`${host.id}: ${args.join(" ")}`);
         }
         if (ran.result.missing?.length) lines.push(`missing: ${ran.result.missing.join(", ")}`);
+        const source = ran.result.rulesync_source;
+        if (source) {
+          lines.push(ui.rulesyncRefChange(source));
+          lines.push(`sync: ${source.sync_command}`);
+        }
         ui.notePlan("Dry run", lines);
       } else if (ran.result.missing?.length) {
         ui.logInfo(`missing: ${ran.result.missing.join(", ")}`);

@@ -7,7 +7,10 @@ const INSTALL_OPTIONS = {
   force: { type: "boolean", desc: "Reinstall even when already installed" },
   "dry-run": { type: "boolean", desc: "Print the commands without running them" },
   "skip-global": { type: "boolean", desc: "Do not install or update the global baton command" },
-  rulesync: { type: "string", arg: "project|global|skip", desc: "Answer the rulesync install question up front" },
+  via: { type: "string", arg: "plugin|rulesync", desc: "Install channel: plugin edits agent CLIs; rulesync updates a global rulesync.jsonc. Omit to keep the recorded channel. Not --rulesync" },
+  "rulesync-dir": { type: "string", arg: "dir", desc: "Directory whose rulesync.jsonc has global: true, for --via rulesync. Not --rulesync" },
+  "sync-command": { type: "string", arg: "cmd", desc: "Shell command run in --rulesync-dir after the ref update (default: rulesync install && rulesync generate)" },
+  rulesync: { type: "string", arg: "project|global|skip", desc: "Pre-answer the rules init prompt after a plugin install. Not the install channel; use --via for that" },
 } as const satisfies Record<string, Opt>;
 const UPDATE_OPTIONS = { only: INSTALL_OPTIONS.only, "dry-run": INSTALL_OPTIONS["dry-run"], "skip-global": INSTALL_OPTIONS["skip-global"] };
 const UNINSTALL_OPTIONS = { only: INSTALL_OPTIONS.only, "dry-run": INSTALL_OPTIONS["dry-run"] };
@@ -158,8 +161,12 @@ export const COMMANDS = {
   },
   install: {
     usage: "baton install [options]",
-    summary: "Install the global baton command and the plugin into your agent CLIs.",
+    summary: "Install the global baton command, then the agent plugin or a global rulesync source.",
     options: INSTALL_OPTIONS,
+    notes: [
+      "--via and --rulesync-dir select the rulesync install channel. --rulesync only answers the rules init prompt after a plugin install.",
+      "Omit --via to keep the channel recorded in installed.json. update then syncs that rulesync source instead of reinstalling plugins.",
+    ],
   },
   update: {
     usage: "baton update [--only <agent>]... [--dry-run] [--skip-global]",

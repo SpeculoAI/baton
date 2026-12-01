@@ -2,8 +2,11 @@ import spawn from "cross-spawn";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { adapters } from "./adapters/index.ts";
 import { which } from "./adapters/common.ts";
 import { killGroup } from "./process.ts";
+import { readGlobalConfig, resolveRulesyncDir, setBatonRef } from "./rulesync-channel.ts";
+import type { RulesyncConfig } from "./rules.ts";
 import { batonHome } from "./store.ts";
 
 export const REPO = "https://github.com/SpeculoAI/baton";
@@ -157,48 +160,95 @@ export function planInstall(input: {
     });
   }
   if (input.action === "uninstall" || input.skipGlobal) return { hosts, missing };
-  const version = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string;
-  const spec = input.action === "update" ? "@speculoai/baton@latest" : `@speculoai/baton@${version}`;
+  const spec = input.action === "update" ? "@speculoai/baton@latest" : `@speculoai/baton@${packageVersion()}`;
   return { hosts, missing, global: { command: ["npm", "install", "-g", spec] } };
 }
 
-export function readInstalled(home = batonHome()): string[] {
+function packageVersion(): string {
+  return JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string;
+}
+
+type RulesyncSourceRecord = { dir: string; sync_command: string };
+
+function rulesyncSourceRecord(value: unknown): RulesyncSourceRecord | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const rec = value as { dir?: unknown; sync_command?: unknown };
+  if (typeof rec.dir !== "string" || typeof rec.sync_command !== "string") return undefined;
+  return { dir: rec.dir, sync_command: rec.sync_command };
+}
+
+function readInstalledFile(home: string): { hosts: string[]; rulesync_source?: RulesyncSourceRecord } {
   try {
-    const data = JSON.parse(fs.readFileSync(path.join(home, "installed.json"), "utf8")) as { hosts?: unknown };
-    return Array.isArray(data.hosts) ? data.hosts.filter((id): id is string => typeof id === "string") : [];
+    const data = JSON.parse(fs.readFileSync(path.join(home, "installed.json"), "utf8")) as { hosts?: unknown; rulesync_source?: unknown };
+    const hosts = Array.isArray(data.hosts) ? data.hosts.filter((id): id is string => typeof id === "string") : [];
+    const rulesync_source = rulesyncSourceRecord(data.rulesync_source);
+    return rulesync_source ? { hosts, rulesync_source } : { hosts };
   } catch {
-    return [];
+    return { hosts: [] };
   }
 }
 
-export function writeInstalled(ids: string[], home = batonHome()): void {
+export function readInstalled(home = batonHome()): string[] {
+  return readInstalledFile(home).hosts;
+}
+
+/** True when installed.json already has plugin hosts or a rulesync channel. The CLI uses this only to skip the first-install prompt. */
+export function hasInstallRecord(home = batonHome()): boolean {
+  const recorded = readInstalledFile(home);
+  return recorded.hosts.length > 0 || recorded.rulesync_source !== undefined;
+}
+
+function writeInstalledFile(home: string, hosts: string[], rulesync_source?: RulesyncSourceRecord): void {
   fs.mkdirSync(home, { recursive: true });
-  fs.writeFileSync(path.join(home, "installed.json"), `${JSON.stringify({ hosts: [...new Set(ids)] })}\n`);
+  const body: { hosts: string[]; rulesync_source?: RulesyncSourceRecord } = { hosts: [...new Set(hosts)] };
+  if (rulesync_source) body.rulesync_source = rulesync_source;
+  fs.writeFileSync(path.join(home, "installed.json"), `${JSON.stringify(body)}\n`);
+}
+
+/** Replace recorded hosts. Keeps an existing rulesync_source record. */
+export function writeInstalled(ids: string[], home = batonHome()): void {
+  writeInstalledFile(home, ids, readInstalledFile(home).rulesync_source);
 }
 
 type SpawnResult = { status: number | null; stdout?: string; stderr?: string };
-type SpawnFn = (command: string, args: string[]) => SpawnResult | Promise<SpawnResult>;
+type SpawnOpts = { cwd?: string; shell?: boolean };
+type SpawnFn = (command: string, args: string[], opts?: SpawnOpts) => SpawnResult | Promise<SpawnResult>;
 type HostResult = { id: string; ok: boolean; note?: string; error?: string };
+type RulesyncSourceResult = {
+  dir: string;
+  ref_from: string | null;
+  ref_to: string | null;
+  sync_command: string;
+  ok?: boolean;
+  error?: string;
+};
 type InstallResult = {
   action: Action;
+  channel: "plugin" | "rulesync";
   dry_run?: boolean;
   global?: { ok?: boolean; command?: string[]; error?: string };
   hosts: Array<{ id: string; ok?: boolean; bin?: string; commands?: string[][]; note?: string; error?: string }>;
   missing?: string[];
   note?: string;
   warnings?: string[];
+  rulesync_source?: RulesyncSourceResult;
 };
 
 // A host command stuck on a prompt nobody can see (Gemini's "install via git clone instead? [Y/n]") must not hang install.
 export const HOST_STEP_TIMEOUT_MS = 120_000;
+/** Shell sync after a rulesync-channel install. Long enough for `rulesync generate`. */
+export const RULESYNC_SYNC_TIMEOUT_MS = 600_000;
+const DEFAULT_SYNC_COMMAND = "rulesync install && rulesync generate";
+const RESTART_NOTE = "Restart open agent sessions to load the updated skills and MCP.";
 
-function defaultSpawn(command: string, args: string[], env: NodeJS.ProcessEnv, quiet = false, timeoutMs?: number): Promise<SpawnResult> {
+function defaultSpawn(command: string, args: string[], env: NodeJS.ProcessEnv, quiet = false, timeoutMs?: number, opts?: SpawnOpts): Promise<SpawnResult> {
   return new Promise((resolve) => {
     // Host steps run in their own process group (POSIX) so a timeout kills the whole tree; stdin is closed because
     // their output is hidden behind the spinner. shortcut: Ctrl+C on baton does not reach a detached host step.
+    const placed = { ...(opts?.cwd ? { cwd: opts.cwd } : {}), ...(opts?.shell ? { shell: true } : {}) };
     const child = timeoutMs
-      ? spawn(command, args, { env, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
-      : spawn(command, args, { env, stdio: ["inherit", "pipe", "pipe"] });
+      ? spawn(command, args, { env, ...placed, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
+      : spawn(command, args, { env, ...placed, stdio: ["inherit", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -222,6 +272,266 @@ function failText(ran: SpawnResult): string {
   return `${ran.stderr || ran.stdout || ""}`.trim().slice(-500) || `exit code ${ran.status}`;
 }
 
+const RULESYNC_ONLY = "--only is not available on the rulesync channel; it syncs every target at once.";
+
+function rulesyncCleanupWarning(dir: string): string {
+  return `Remove the SpeculoAI/baton source from ${dir}/rulesync.jsonc, then delete rulesync-generated baton-rescue, baton-orchestrate, and setup skills from each tool's skills directory ("delete": false means rulesync will not delete them).`;
+}
+
+function rulesyncCovers(targets: RulesyncConfig["targets"], target: string): boolean {
+  if (targets === "*") return true;
+  if (Array.isArray(targets)) return targets.includes(target);
+  return Object.hasOwn(targets, target);
+}
+
+function coverageWarnings(targets: RulesyncConfig["targets"], env: NodeJS.ProcessEnv): string[] {
+  const warnings: string[] = [];
+  for (const host of detectedHosts(env)) {
+    const target = Object.hasOwn(adapters, host.id) ? adapters[host.id]!.rules?.rulesyncTarget : undefined;
+    if (!target) {
+      warnings.push(`${host.id} has no rulesync target, so it will not receive the baton skill.`);
+      continue;
+    }
+    if (!rulesyncCovers(targets, target)) {
+      warnings.push(`${host.id} (${target}) is not in rulesync targets, so it will not receive the baton skill.`);
+    }
+  }
+  return warnings;
+}
+
+type RunStep = (command: string, args: string[], quiet: boolean, timeoutMs?: number, opts?: SpawnOpts) => Promise<SpawnResult>;
+
+function makeRun(spawnImpl: SpawnFn | undefined, env: NodeJS.ProcessEnv): RunStep {
+  return (command, args, quiet, timeoutMs, opts) =>
+    Promise.resolve(spawnImpl ? spawnImpl(command, args, opts) : defaultSpawn(command, args, env, quiet, timeoutMs, opts));
+}
+
+function requireRulesyncDir(dir: string | undefined): { dir: string; targets: RulesyncConfig["targets"] } {
+  if (!dir) throw new Error("--via rulesync needs --rulesync-dir <dir>.");
+  const resolved = resolveRulesyncDir(dir);
+  const config = readGlobalConfig(resolved);
+  if (config === "missing") throw new Error(`No rulesync.jsonc in ${resolved}. Pass the directory that contains a global rulesync.jsonc.`);
+  if (config === "not-global") throw new Error(`${resolved}/rulesync.jsonc must set "global": true.`);
+  if (config === "error") throw new Error(`Could not read ${resolved}/rulesync.jsonc. Fix the JSONC, then retry.`);
+  return { dir: resolved, targets: config.targets };
+}
+
+async function runNpm(
+  run: RunStep,
+  command: string[] | undefined,
+  report: ((event: ProgressEvent) => void) | undefined,
+  quiet: boolean,
+): Promise<{ ok: boolean; error?: string } | undefined> {
+  if (!command) return undefined;
+  report?.({ type: "global", phase: "start" });
+  const ran = await run(command[0]!, command.slice(1), quiet);
+  const global = ran.status === 0 ? { ok: true as const } : { ok: false as const, error: failText(ran) };
+  report?.({ type: "global", phase: "done", ok: global.ok, ...(global.error ? { error: global.error } : {}) });
+  return global;
+}
+
+async function writeRefAndSync(run: RunStep, file: string, text: string, dir: string, syncCommand: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  fs.writeFileSync(file, text);
+  const synced = await run(syncCommand, [], false, RULESYNC_SYNC_TIMEOUT_MS, { cwd: dir, shell: true });
+  return synced.status === 0 ? { ok: true } : { ok: false, error: failText(synced) };
+}
+
+function versionFrom(stdout: string | undefined): string {
+  let parsed: { version?: unknown };
+  try {
+    parsed = JSON.parse(stdout ?? "") as { version?: unknown };
+  } catch {
+    throw new Error("Could not read a version from `baton version` output.");
+  }
+  if (typeof parsed.version !== "string" || !/^\d+\.\d+\.\d+$/.test(parsed.version)) {
+    throw new Error("Could not read a version from `baton version` output.");
+  }
+  return parsed.version;
+}
+
+async function uninstallRecorded(input: {
+  ids: string[];
+  env: NodeJS.ProcessEnv;
+  run: RunStep;
+  quiet?: boolean;
+  stepTimeoutMs?: number;
+  onProgress?: (event: ProgressEvent) => void;
+}): Promise<{ hosts: HostResult[]; missing: string[]; kept: string[] }> {
+  const hosts: HostResult[] = [];
+  const missing: string[] = [];
+  const kept: string[] = [];
+  for (const id of input.ids) {
+    const known = HOSTS.find((item) => item.id === id);
+    const bin = known ? which(known.bins, input.env) : null;
+    if (!known || !bin) {
+      missing.push(id);
+      kept.push(id);
+      continue;
+    }
+    input.onProgress?.({ type: "host", phase: "start", id });
+    let error: string | undefined;
+    for (const step of commandsFor(id, "uninstall")) {
+      const ran = await input.run(bin, step.args, Boolean(input.quiet || step.soft), input.stepTimeoutMs ?? HOST_STEP_TIMEOUT_MS);
+      if (step.soft || ran.status === 0) continue;
+      error = failText(ran);
+      break;
+    }
+    hosts.push({ id, ok: !error, ...(error ? { error } : {}) });
+    if (error) kept.push(id);
+    input.onProgress?.({ type: "host", phase: "done", id, ok: !error, ...(error ? { error } : {}) });
+  }
+  return { hosts, missing, kept };
+}
+
+type RulesyncRunInput = {
+  dryRun?: boolean;
+  skipGlobal?: boolean;
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  rulesyncDir?: string;
+  syncCommand?: string;
+  onProgress?: (event: ProgressEvent) => void;
+  spawn?: SpawnFn;
+  quiet?: boolean;
+  stepTimeoutMs?: number;
+};
+
+async function runRulesyncInstall(input: RulesyncRunInput): Promise<{ exitCode: number; result: InstallResult }> {
+  const { dir, targets } = requireRulesyncDir(input.rulesyncDir);
+  const syncCommand = input.syncCommand?.trim() || DEFAULT_SYNC_COMMAND;
+  const env = input.env ?? process.env;
+  const home = input.home ?? batonHome();
+  const uncovered = coverageWarnings(targets, env);
+  const version = packageVersion();
+  const refTo = `v${version}`;
+  const file = path.join(dir, "rulesync.jsonc");
+  // Pure edit first, so a broken sources list fails before npm. The file is written only after npm succeeds.
+  const edited = setBatonRef(fs.readFileSync(file, "utf8"), refTo);
+  const source: RulesyncSourceResult = { dir, ref_from: edited.from, ref_to: refTo, sync_command: syncCommand };
+  const globalCommand = input.skipGlobal ? undefined : ["npm", "install", "-g", `@speculoai/baton@${version}`];
+  if (input.dryRun) {
+    return {
+      exitCode: 0,
+      result: {
+        action: "install",
+        channel: "rulesync",
+        dry_run: true,
+        hosts: [],
+        ...(globalCommand ? { global: { command: globalCommand } } : {}),
+        ...(uncovered.length ? { warnings: uncovered } : {}),
+        rulesync_source: source,
+      },
+    };
+  }
+  const run = makeRun(input.spawn, env);
+  const report = input.onProgress;
+  const global = await runNpm(run, globalCommand, report, Boolean(input.quiet));
+  if (global && !global.ok) {
+    return {
+      exitCode: 1,
+      result: { action: "install", channel: "rulesync", global, hosts: [], ...(uncovered.length ? { warnings: uncovered } : {}) },
+    };
+  }
+  const synced = await writeRefAndSync(run, file, edited.text, dir, syncCommand);
+  if (!synced.ok) {
+    return {
+      exitCode: 1,
+      result: {
+        action: "install",
+        channel: "rulesync",
+        ...(global ? { global } : {}),
+        hosts: [],
+        rulesync_source: { ...source, ok: false, error: synced.error },
+        warnings: [...uncovered, `rulesync sync failed: ${synced.error}`],
+      },
+    };
+  }
+  const prev = readInstalledFile(home);
+  const undone = await uninstallRecorded({
+    ids: prev.hosts, env, run, quiet: input.quiet, stepTimeoutMs: input.stepTimeoutMs, onProgress: report,
+  });
+  writeInstalledFile(home, undone.kept, { dir, sync_command: syncCommand });
+  const warnings = [...uncovered];
+  return {
+    exitCode: undone.hosts.some((host) => !host.ok) ? 1 : 0,
+    result: {
+      action: "install",
+      channel: "rulesync",
+      ...(global ? { global } : {}),
+      hosts: undone.hosts,
+      ...(undone.missing.length ? { missing: undone.missing } : {}),
+      ...(warnings.length ? { warnings } : {}),
+      rulesync_source: { ...source, ok: true },
+      note: RESTART_NOTE,
+    },
+  };
+}
+
+async function runRulesyncUpdate(input: RulesyncRunInput): Promise<{ exitCode: number; result: InstallResult }> {
+  const { dir } = requireRulesyncDir(input.rulesyncDir);
+  const syncCommand = input.syncCommand?.trim() || DEFAULT_SYNC_COMMAND;
+  const env = input.env ?? process.env;
+  const home = input.home ?? batonHome();
+  const file = path.join(dir, "rulesync.jsonc");
+  const text = fs.readFileSync(file, "utf8");
+  const globalCommand = input.skipGlobal ? undefined : ["npm", "install", "-g", "@speculoai/baton@latest"];
+  if (input.dryRun) {
+    const refTo = input.skipGlobal ? `v${packageVersion()}` : null;
+    const edited = setBatonRef(text, refTo ?? "v0.0.0");
+    return {
+      exitCode: 0,
+      result: {
+        action: "update",
+        channel: "rulesync",
+        dry_run: true,
+        hosts: [],
+        ...(globalCommand ? { global: { command: globalCommand } } : {}),
+        rulesync_source: { dir, ref_from: edited.from, ref_to: refTo, sync_command: syncCommand },
+      },
+    };
+  }
+  const run = makeRun(input.spawn, env);
+  const report = input.onProgress;
+  const global = await runNpm(run, globalCommand, report, Boolean(input.quiet));
+  if (global && !global.ok) return { exitCode: 1, result: { action: "update", channel: "rulesync", global, hosts: [] } };
+  let refTo: string;
+  if (input.skipGlobal) refTo = `v${packageVersion()}`;
+  else {
+    const ran = await run("baton", ["version"], true);
+    if (ran.status !== 0) throw new Error(`baton version failed: ${failText(ran)}`);
+    refTo = `v${versionFrom(ran.stdout)}`;
+  }
+  const edited = setBatonRef(text, refTo);
+  const source: RulesyncSourceResult = { dir, ref_from: edited.from, ref_to: refTo, sync_command: syncCommand };
+  const synced = await writeRefAndSync(run, file, edited.text, dir, syncCommand);
+  if (!synced.ok) {
+    return {
+      exitCode: 1,
+      result: {
+        action: "update",
+        channel: "rulesync",
+        ...(global ? { global } : {}),
+        hosts: [],
+        rulesync_source: { ...source, ok: false, error: synced.error },
+        warnings: [`rulesync sync failed: ${synced.error}`],
+      },
+    };
+  }
+  const prev = readInstalledFile(home);
+  writeInstalledFile(home, prev.hosts, { dir, sync_command: syncCommand });
+  return {
+    exitCode: 0,
+    result: {
+      action: "update",
+      channel: "rulesync",
+      ...(global ? { global } : {}),
+      hosts: [],
+      rulesync_source: { ...source, ok: true },
+      note: RESTART_NOTE,
+    },
+  };
+}
+
 export async function runInstall(input: {
   action: Action;
   only?: string[];
@@ -238,25 +548,44 @@ export async function runInstall(input: {
   quiet?: boolean;
   /** Per host step; tests shorten it. */
   stepTimeoutMs?: number;
+  channel?: "plugin" | "rulesync";
+  rulesyncDir?: string;
+  syncCommand?: string;
 }): Promise<{ exitCode: number; result: InstallResult }> {
   const env = input.env ?? process.env;
   const home = input.home ?? batonHome();
+  const recordedFile = readInstalledFile(home);
+  const channel: "plugin" | "rulesync" = input.channel ?? (recordedFile.rulesync_source ? "rulesync" : "plugin");
+  if (input.only?.length && channel === "rulesync" && input.action !== "uninstall") throw new Error(RULESYNC_ONLY);
+  if (channel === "rulesync" && input.action !== "uninstall") {
+    const rulesync = {
+      ...input,
+      env,
+      home,
+      rulesyncDir: input.rulesyncDir ?? recordedFile.rulesync_source?.dir,
+      syncCommand: input.syncCommand ?? recordedFile.rulesync_source?.sync_command,
+    };
+    return input.action === "install" ? runRulesyncInstall(rulesync) : runRulesyncUpdate(rulesync);
+  }
   let only = input.only;
   if (input.action === "install" && !only?.length && input.selectHosts) {
     const detected = detectedHosts(env);
-    if (!detected.length) return { exitCode: 0, result: { action: input.action, hosts: [] } };
+    if (!detected.length) return { exitCode: 0, result: { action: input.action, channel: "plugin", hosts: [] } };
     const picked = await input.selectHosts(detected);
-    if (!picked?.length) return { exitCode: 0, result: { action: input.action, hosts: [] } };
+    if (!picked?.length) return { exitCode: 0, result: { action: input.action, channel: "plugin", hosts: [] } };
     only = picked;
   }
-  const recorded = readInstalled(home);
+  const recorded = recordedFile.hosts;
   const planned = planInstall({ action: input.action, only, force: input.force, skipGlobal: input.skipGlobal, env, recorded });
+  const cleanup = recordedFile.rulesync_source ? rulesyncCleanupWarning(recordedFile.rulesync_source.dir) : undefined;
   const resultBase = {
     action: input.action,
+    channel: "plugin" as const,
     ...(planned.missing.length ? { missing: planned.missing } : {}),
     ...(input.action === "update" && !only?.length && !recorded.length
       ? { warnings: ["no recorded hosts; run `baton install` to install the plugin into agent CLIs"] }
       : {}),
+    ...(input.action === "uninstall" && cleanup ? { warnings: [cleanup] } : {}),
   };
   if (input.dryRun) {
     return {
@@ -264,16 +593,9 @@ export async function runInstall(input: {
       result: { ...resultBase, dry_run: true, ...(planned.global ? { global: planned.global } : {}), hosts: planned.hosts },
     };
   }
-  const run = (command: string, args: string[], quiet: boolean, timeoutMs?: number) =>
-    input.spawn ? input.spawn(command, args) : defaultSpawn(command, args, env, quiet, timeoutMs);
+  const run = makeRun(input.spawn, env);
   const report = input.onProgress;
-  let global: { ok: boolean; error?: string } | undefined;
-  if (planned.global) {
-    report?.({ type: "global", phase: "start" });
-    const ran = await run(planned.global.command[0]!, planned.global.command.slice(1), Boolean(input.quiet));
-    global = ran.status === 0 ? { ok: true } : { ok: false, error: failText(ran) };
-    report?.({ type: "global", phase: "done", ok: global.ok, ...(global.error ? { error: global.error } : {}) });
-  }
+  const global = await runNpm(run, planned.global?.command, report, Boolean(input.quiet));
   const hosts: HostResult[] = [];
   const installed: string[] = [];
   for (const host of planned.hosts) {
@@ -312,6 +634,11 @@ export async function runInstall(input: {
     hosts.push(row);
     report?.({ type: "host", phase: "done", id: host.id, ok: row.ok, ...(note ? { note } : {}), ...(error ? { error } : {}) });
   }
+  const hostsFailed = hosts.some((host) => !host.ok);
+  const dropSource = Boolean(recordedFile.rulesync_source) && (
+    input.action === "uninstall" ||
+    (input.action === "install" && channel === "plugin" && hosts.length > 0 && !hostsFailed)
+  );
   if (input.action !== "update") {
     const current = new Set(readInstalled(home));
     if (input.action === "install") {
@@ -319,13 +646,19 @@ export async function runInstall(input: {
     } else {
       for (const host of hosts) if (host.ok) current.delete(host.id);
     }
-    writeInstalled([...current], home);
+    if (dropSource) writeInstalledFile(home, [...current]);
+    else writeInstalled([...current], home);
   }
-  const note = input.action !== "uninstall" && hosts.some((host) => host.ok)
-    ? "Restart open agent sessions to load the updated skills and MCP."
-    : undefined;
+  const note = input.action !== "uninstall" && hosts.some((host) => host.ok) ? RESTART_NOTE : undefined;
+  const warnings = [...(resultBase.warnings ?? []), ...(dropSource && input.action === "install" && cleanup ? [cleanup] : [])];
   return {
-    exitCode: hosts.some((host) => !host.ok) ? 1 : 0,
-    result: { ...resultBase, ...(global ? { global } : {}), hosts, ...(note ? { note } : {}) },
+    exitCode: hostsFailed ? 1 : 0,
+    result: {
+      ...resultBase,
+      ...(global ? { global } : {}),
+      hosts,
+      ...(warnings.length ? { warnings } : {}),
+      ...(note ? { note } : {}),
+    },
   };
 }
