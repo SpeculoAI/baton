@@ -553,7 +553,11 @@ test("hasInstallRecord is true for plugin hosts or a rulesync source", (t) => {
 test("rulesync install records a relative --rulesync-dir as an absolute path", async (t) => {
   const { home, dir, file, installed } = rulesyncDirs(t);
   fs.writeFileSync(file, globalConfig);
-  const rel = path.relative(process.cwd(), dir);
+  // Windows CI keeps the checkout and the temp dir on different drives, where path.relative returns an absolute path.
+  const prevCwd = process.cwd();
+  process.chdir(path.dirname(dir));
+  t.after(() => process.chdir(prevCwd));
+  const rel = path.basename(dir);
   assert.equal(path.isAbsolute(rel), false);
   const abs = path.resolve(rel);
   const dry = await runInstall({
