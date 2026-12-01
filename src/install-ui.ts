@@ -1,6 +1,7 @@
 import * as p from "@clack/prompts";
 import type { Writable } from "node:stream";
 import type { Action } from "./install.ts";
+import { readGlobalConfig, resolveRulesyncDir } from "./rulesync-channel.ts";
 import type { InstallChoice, Preview, RulesInitResult, RulesPrompter, SourceChoice } from "./rulesync-setup.ts";
 
 /**
@@ -35,6 +36,60 @@ export function endAction(message: string): void {
 
 export function cancelAction(message = "Cancelled."): void {
   p.cancel(message, opts);
+}
+
+const DEFAULT_SYNC_COMMAND = "rulesync install && rulesync generate";
+
+function rulesyncDirError(dir: string): string | undefined {
+  const config = readGlobalConfig(dir);
+  if (config === "missing") return `No rulesync.jsonc in ${dir}.`;
+  if (config === "not-global") return `${dir}/rulesync.jsonc must set "global": true.`;
+  if (config === "error") return `Could not read ${dir}/rulesync.jsonc.`;
+  return undefined;
+}
+
+export type RulesyncChannelChoice =
+  | { channel: "plugin" }
+  | { channel: "rulesync"; dir: string; syncCommand: string };
+
+/** Confirm `~/.aiglobal`, or ask for a global rulesync directory. `null` means the prompt was cancelled. */
+export async function promptRulesyncChannel(decision: { confirm: string } | { askDir: true }): Promise<RulesyncChannelChoice | null> {
+  let dir: string;
+  if ("confirm" in decision) {
+    const ok = await p.confirm({
+      message: `Use rulesync in ${decision.confirm} to distribute baton's skills (instead of per-agent plugins)?`,
+      initialValue: true,
+      ...opts,
+    });
+    if (p.isCancel(ok)) return null;
+    if (ok !== true) return { channel: "plugin" };
+    dir = resolveRulesyncDir(decision.confirm);
+  } else {
+    const entered = await p.text({
+      message: "Global rulesync config directory (leave empty to install plugins)",
+      placeholder: "~/.aiglobal",
+      validate(value) {
+        const trimmed = (value ?? "").trim();
+        if (!trimmed) return;
+        return rulesyncDirError(resolveRulesyncDir(trimmed));
+      },
+      ...opts,
+    });
+    if (p.isCancel(entered)) return null;
+    const trimmed = entered.trim();
+    if (!trimmed) return { channel: "plugin" };
+    dir = resolveRulesyncDir(trimmed);
+  }
+  const sync = await p.text({
+    message: `Sync command to run in ${dir} (must include "rulesync install")`,
+    initialValue: DEFAULT_SYNC_COMMAND,
+    validate(value) {
+      if (!(value ?? "").includes("rulesync install")) return 'Must include "rulesync install".';
+    },
+    ...opts,
+  });
+  if (p.isCancel(sync)) return null;
+  return { channel: "rulesync", dir, syncCommand: sync.trim() };
 }
 
 /** Returns selected host ids, or `null` if the user cancelled / selected none. */
@@ -173,9 +228,11 @@ export function summarizeResult(input: {
   global?: { ok?: boolean; error?: string; command?: string[] };
   hosts: Array<{ id: string; ok?: boolean; note?: string; error?: string; commands?: string[][] }>;
   missing?: string[];
+  rulesync_source?: { ref_to: string | null; ok?: boolean };
 }): string {
   if (input.dry_run) {
-    const n = input.hosts.length + (input.global ? 1 : 0);
+    const rulesyncSteps = input.rulesync_source ? 2 : 0;
+    const n = input.hosts.length + (input.global ? 1 : 0) + rulesyncSteps;
     return `Dry run: ${n} step(s) planned.`;
   }
   const ok = input.hosts.filter((host) => host.ok).length;
@@ -184,6 +241,15 @@ export function summarizeResult(input: {
   if (input.hosts.length) parts.push(`${ok} ok` + (fail ? `, ${fail} failed` : ""));
   if (input.global?.ok === false) parts.push("global failed");
   else if (input.global?.ok) parts.push("global ok");
+  if (input.rulesync_source?.ok === false) parts.push("rulesync sync failed");
+  else if (input.rulesync_source?.ok === true && input.rulesync_source.ref_to) {
+    parts.push(`ref ${input.rulesync_source.ref_to} synced`);
+  }
   if (input.missing?.length) parts.push(`missing: ${input.missing.join(", ")}`);
   return parts.join(" · ");
+}
+
+/** Dry-run line for a rulesync ref change. A null `ref_to` means update still has to install npm. */
+export function rulesyncRefChange(source: { ref_from: string | null; ref_to: string | null }): string {
+  return `ref: ${source.ref_from ?? "(none)"} -> ${source.ref_to ?? "(after npm install)"}`;
 }

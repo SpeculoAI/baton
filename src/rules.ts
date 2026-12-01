@@ -187,7 +187,8 @@ function asStringList(value: unknown): string[] | "*" | null {
   return list.length === value.length ? list : null;
 }
 
-function loadJsoncObject(file: string): Record<string, unknown> | "missing" | "error" {
+/** Read one JSONC file into an object: `"missing"` if absent, `"error"` if unreadable or not an object. */
+export function loadJsoncObject(file: string): Record<string, unknown> | "missing" | "error" {
   if (!fs.existsSync(file)) return "missing";
   try {
     const parsed = JSON.parse(stripJsonc(fs.readFileSync(file, "utf8")));
@@ -198,6 +199,28 @@ function loadJsoncObject(file: string): Record<string, unknown> | "missing" | "e
   }
 }
 
+/** Targets from a rulesync object. A missing key uses the default. Null when the value is present but invalid. */
+export function configTargets(raw: Record<string, unknown>): RulesyncConfig["targets"] | null {
+  const targetsRaw = raw.targets;
+  if (targetsRaw === undefined) return ["claudecode", "codexcli", "opencode"];
+  if (targetsRaw === "*") return "*";
+  if (Array.isArray(targetsRaw)) {
+    const list = asStringList(targetsRaw);
+    if (!list || list === "*") return null;
+    return list;
+  }
+  if (targetsRaw && typeof targetsRaw === "object") {
+    const obj: Record<string, string[] | "*"> = {};
+    for (const [key, value] of Object.entries(targetsRaw as Record<string, unknown>)) {
+      const feats = value === "*" ? "*" : asStringList(value);
+      if (feats == null) return null;
+      obj[key] = feats;
+    }
+    return obj;
+  }
+  return null;
+}
+
 /** Read rulesync.jsonc (+ local overlay). Returns null when missing or unreadable. */
 export function readRulesyncConfig(repoRoot: string): RulesyncConfig | null {
   const base = loadJsoncObject(path.join(repoRoot, "rulesync.jsonc"));
@@ -206,24 +229,8 @@ export function readRulesyncConfig(repoRoot: string): RulesyncConfig | null {
   if (base === "error" || local === "error") return null;
   const raw: Record<string, unknown> = { ...(base === "missing" ? {} : base), ...(local === "missing" ? {} : local) };
   const features = asStringList(raw.features) ?? ["rules"];
-  const targetsRaw = raw.targets;
-  let targets: RulesyncConfig["targets"] = ["claudecode", "codexcli", "opencode"];
-  if (targetsRaw === "*") targets = "*";
-  else if (Array.isArray(targetsRaw)) {
-    const list = asStringList(targetsRaw);
-    if (!list || list === "*") return null;
-    targets = list;
-  } else if (targetsRaw && typeof targetsRaw === "object") {
-    const obj: Record<string, string[] | "*"> = {};
-    for (const [key, value] of Object.entries(targetsRaw as Record<string, unknown>)) {
-      const feats = value === "*" ? "*" : asStringList(value);
-      if (feats == null) return null;
-      obj[key] = feats;
-    }
-    targets = obj;
-  } else if (targetsRaw !== undefined) {
-    return null;
-  }
+  const targets = configTargets(raw);
+  if (!targets) return null;
   return { targets, features: features === "*" ? "*" : features };
 }
 

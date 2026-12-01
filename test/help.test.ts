@@ -85,3 +85,12 @@ test("update and uninstall reject install-only flags", async () => {
   await assert.rejects(run("update", "--force"), (error: { stdout: string }) => /--force/.test(JSON.parse(error.stdout).summary));
   await assert.rejects(run("uninstall", "--skip-global"), (error: { stdout: string }) => /--skip-global/.test(JSON.parse(error.stdout).summary));
 });
+
+test("install help separates --via from --rulesync", async () => {
+  const stdout = (await run("install", "--help")).stdout;
+  assert.match(stdout, /--via <plugin\|rulesync>/);
+  assert.match(stdout, /--rulesync-dir <dir>/);
+  assert.match(stdout, /Not --rulesync/);
+  assert.match(stdout, /--via and --rulesync-dir select the rulesync install channel/);
+  await assert.rejects(run("update", "--via", "rulesync"), (error: { stdout: string }) => /--via/.test(JSON.parse(error.stdout).summary));
+});

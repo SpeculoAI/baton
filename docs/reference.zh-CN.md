@@ -11,6 +11,7 @@
 ## 目录
 
 - [安装指南 (Installation)](#安装指南-installation)
+  - [用 rulesync 分发 baton](#用-rulesync-分发-baton)
 - [验证安装](#验证安装)
 - [使用方法](#使用方法)
   - [宿主内的技能](#宿主内的技能)
@@ -39,7 +40,7 @@
 npx @speculoai/baton install
 ```
 
-这条命令会把 `baton` 装成全局命令，并把插件装进你选中的 agent。在 TTY 下，`install` / `update` / `uninstall` 会走简短交互（安装时多选、进度、✓/✗），**不再**额外打印 JSON，看退出码即可。脚本 / 非 TTY 仍会在 stdout 输出一个 JSON 对象。`--only <agent>` 可重复（`claude`、`codex`、`cursor`、`agy`、`gemini`），`--force` 重装。`--dry-run` 只打印命令，包括 `install` 期间可能执行的更新步骤。
+这条命令会把 `baton` 装成全局命令，并把插件装进你选中的 agent。也可以改用 rulesync 分发，见[用 rulesync 分发 baton](#用-rulesync-分发-baton)。在 TTY 下，`install` / `update` / `uninstall` 会走简短交互（安装时多选、进度、✓/✗），**不再**额外打印 JSON，看退出码即可。脚本 / 非 TTY 仍会在 stdout 输出一个 JSON 对象。`--only <agent>` 可重复（`claude`、`codex`、`cursor`、`agy`、`gemini`），`--force` 重装。`--dry-run` 只打印命令，包括 `install` 期间可能执行的更新步骤。
 
 `npm i -g @speculoai/baton` 只升级 CLI。用 `baton update` 或以下命令同时更新 CLI 和已记录的宿主插件。
 
@@ -69,6 +70,44 @@ baton rules init [--install project|global|skip] [--source claudecode|codexcli|c
 非 TTY 下从不提问：缺 rulesync 时需传 `--install`，已有规则文件时需传 `--source` 或 `--template`（否则返回 `status: "needs_input"`，退出码 1）；不带 `--yes` 时结果为 `status: "previewed"`。`install --rulesync project|global|skip` 预先回答安装问题，并让非 TTY 的 install 也执行这一步；结果放在 `rulesync` 字段里，不影响 install 的退出码。
 
 下面各家的命令是同一套步骤，供手动安装。
+
+### 用 rulesync 分发 baton
+
+适合已经有全局 rulesync 配置（`"global": true`）、希望由 rulesync 把 baton 的 skill 分发到各个 agent 的情况。默认仍是按家安装插件。PATH 上有 `rulesync` 还不够：项目级配置装不进各家的全局目录，自动探测只认 `~/.aiglobal`。
+
+`baton install` 按这个顺序决定渠道：
+
+1. 显式传入的 `--via`。
+2. `~/.baton/installed.json` 里已记录的渠道。有 `rulesync_source` 就是 rulesync；沿用其中的 `dir` 和 `sync_command`，除非命令行另给了 `--rulesync-dir` 或 `--sync-command`。
+3. 只在首次安装时提问（`hosts` 为空且没有 `rulesync_source`），并且是 TTY、未带 `--only`、未带 `--via`：`rulesync` 在 PATH 上且 `~/.aiglobal` 是全局配置，就确认这个目录；在 PATH 上但没有这个目录，就询问目录。目录留空则安装插件。`--dry-run` 也会问，方便预览。任一提问被取消（Ctrl+C）则不执行任何命令。已经装了插件的用户不会被问，用 `baton install --via rulesync --rulesync-dir ~/.aiglobal` 切换。
+4. 其余情况走插件。非 TTY 从不提问。
+
+```bash
+baton install [--via <plugin|rulesync>] [--rulesync-dir <dir>] [--sync-command <cmd>]
+```
+
+- `--via <plugin|rulesync>` — 安装渠道。`plugin` 改各家 CLI；`rulesync` 更新一份全局 `rulesync.jsonc`。省略则沿用已记录的渠道。这不是 `--rulesync`。
+- `--rulesync-dir <dir>` — 该目录的 `rulesync.jsonc` 必须设 `"global": true`。可以写 `~`、`~/...` 或相对路径。记录、JSON 输出和 dry-run 里保存的是绝对路径。
+- `--sync-command <cmd>` — 更新 `ref` 之后，在 `--rulesync-dir` 下用 shell 执行的命令。默认 `rulesync install && rulesync generate`。
+- `--rulesync <project|global|skip>` — 只预先回答插件安装之后的 `rules init` 提问，不选择这条渠道。
+
+Baton 就地修改这份 `rulesync.jsonc`：把 SpeculoAI/baton 这条 source 的 `ref` 改成 `v<CLI 版本>`。没有这条就插入 `{ "source": "https://github.com/SpeculoAI/baton.git", "transport": "git", "ref": "<ref>", "skills": ["*"] }`。注释保留，文件不会被重新格式化。版本写在 source 字符串里（`@v…` 或 `@ref:path`）会报错，出现多条 baton 条目也会报错。
+
+同步命令在 `--rulesync-dir` 下用 shell 执行，必须包含 `rulesync install`，否则新的 `ref` 不会被拉取。baton 从不运行 `rulesync install --update`。同步超时为 10 分钟。
+
+这条渠道上的 `baton update` 不跑插件命令。顺序是：`npm install -g @speculoai/baton@latest`，然后 `baton version`，再把 `ref` 写成 `v<该版本>`，最后执行记录的同步命令。`--skip-global` 跳过 npm 和 `baton version`，用当前进程的版本。不支持 `--only`（`--only is not available on the rulesync channel; it syncs every target at once.`）。
+
+切到 rulesync 时，同步成功后会卸载已记录的插件。检测到的宿主如果没有 rulesync target（如 `gemini`），或 target 不在 `targets` 里（`"*"` 覆盖全部；对象形式看键），会出现 warning，该宿主拿不到 skill。`baton install --via plugin` 仅在至少一个宿主成功且没有失败时删除 `rulesync_source`。`baton uninstall` 也会删除它。这两条命令都不改你的 `rulesync.jsonc`。需要自己删掉 SpeculoAI/baton 的 source 条目，再删掉各家 skills 目录里生成的 `baton-rescue`、`baton-orchestrate`、`setup`。`"delete": false` 时 rulesync 不会删它们。
+
+这条渠道不会替你声明 baton 的 MCP。把下面的片段写进自己的 rulesync MCP 配置：
+
+```json
+"baton": { "command": "baton", "args": ["mcp"] }
+```
+
+这里的 skill 名叫 `setup`。插件里的命令是 `/baton:setup`。其他 source 也可能发布同名 skill。
+
+记录在 `~/.baton/installed.json` 的 `rulesync_source`（`dir`、`sync_command`），与 `hosts` 并列。非 TTY 的 JSON 含 `channel`（`"plugin"` 或 `"rulesync"`）；走这条渠道时还有 `rulesync_source`（`dir`、`ref_from`、`ref_to`、`sync_command`，执行后带 `ok` 和 `error`）。
 
 ### 前置要求
 
