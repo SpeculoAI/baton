@@ -5,8 +5,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { sandbox, cli } from "./helpers.ts";
 import { adapters } from "../src/adapters/index.ts";
+import { createServer } from "../src/mcp.ts";
 
 function gitInit(cwd: string) {
   execFileSync("git", ["init"], { cwd });
@@ -213,4 +215,51 @@ test("delegate_task target_agent lists exactly the registered adapters", async (
   const tool = (await client.listTools()).tools.find((item) => item.name === "delegate_task")!;
   const target = (tool.inputSchema.properties as Record<string, { enum?: string[] }>).target_agent;
   assert.deepEqual([...(target.enum ?? [])].sort(), Object.keys(adapters).sort());
+});
+
+test("MCP warns without blocking when package.json version changes on disk (#119)", async (t) => {
+  const s = sandbox(t);
+  gitInit(s.cwd);
+  fs.writeFileSync(path.join(s.cwd, "pnpm-workspace.yaml"), "packages: []\n");
+  const pkgFile = path.join(s.home, "package.json");
+  fs.writeFileSync(pkgFile, JSON.stringify({ version: "0.8.4" }));
+
+  const prevHome = process.env.BATON_HOME;
+  const prevPath = process.env.PATH;
+  const prevFixture = process.env.FAKE_FIXTURE;
+  const prevDelegation = process.env.BATON_DELEGATION;
+  process.env.BATON_HOME = s.env.BATON_HOME;
+  process.env.PATH = s.env.PATH;
+  process.env.FAKE_FIXTURE = s.env.FAKE_FIXTURE;
+  process.env.BATON_DELEGATION = s.env.BATON_DELEGATION;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.BATON_HOME; else process.env.BATON_HOME = prevHome;
+    if (prevPath === undefined) delete process.env.PATH; else process.env.PATH = prevPath;
+    if (prevFixture === undefined) delete process.env.FAKE_FIXTURE; else process.env.FAKE_FIXTURE = prevFixture;
+    if (prevDelegation === undefined) delete process.env.BATON_DELEGATION; else process.env.BATON_DELEGATION = prevDelegation;
+  });
+
+  const server = createServer({ packageJsonPath: pkgFile });
+  const client = new Client({ name: "test", version: "0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  t.after(async () => {
+    await client.close();
+    await server.close();
+  });
+
+  const before = await call(client, "list_agents");
+  assert.equal("warning" in before, false);
+
+  fs.writeFileSync(pkgFile, JSON.stringify({ version: "0.8.5" }));
+  const after = await call(client, "list_agents");
+  assert.ok(Array.isArray(after.agents));
+  assert.match(after.warning ?? "", /0\.8\.4 -> 0\.8\.5/);
+  assert.match(after.warning ?? "", /Restart this host session/);
+
+  const isolated = await call(client, "delegate_task", { target_agent: "codex", prompt: "hi", cwd: s.cwd, isolate: true });
+  assert.equal(isolated.status, "running");
+  assert.match(isolated.warning ?? "", /node_modules\/\.bin/);
+  assert.match(isolated.warning ?? "", /0\.8\.4 -> 0\.8\.5/);
+  await call(client, "task_wait", { task_ids: [isolated.task_id], wait_seconds: 10 });
 });

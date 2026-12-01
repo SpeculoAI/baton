@@ -477,3 +477,30 @@ test("removeWorktree warns about main-repo node_modules/.bin entries that point 
     cleanup();
   }
 });
+
+test("loadWorktreeConfig and addWorktree warn on top-level worktree keys without a worktree section (#120)", () => {
+  const { cwd, cleanup } = tempRepo();
+  try {
+    writeFileSync(path.join(cwd, ".baton.json"), JSON.stringify({ symlink: ["node_modules"], post_create: ["npm ci"] }));
+    const cfg = loadWorktreeConfig(cwd);
+    assert.deepEqual(cfg.symlink, []);
+    assert.deepEqual(cfg.post_create, []);
+    assert.match(cfg.warning ?? "", /top-level symlink, post_create/);
+    assert.match(cfg.warning ?? "", /\{"worktree": \{\.\.\.\}\}/);
+
+    writeFileSync(path.join(cwd, "pnpm-workspace.yaml"), "packages: []\n");
+    const added = addWorktree(cwd, { name: "misplaced", warnMissingPostCreate: true });
+    assert.match(added.warning ?? "", /top-level symlink, post_create/);
+    assert.match(added.warning ?? "", /node_modules\/\.bin/);
+
+    writeFileSync(path.join(cwd, ".baton.json"), JSON.stringify({ other: true }));
+    assert.equal(loadWorktreeConfig(cwd).warning, undefined);
+
+    writeFileSync(path.join(cwd, ".baton.json"), JSON.stringify({ worktree: { symlink: ["node_modules"] } }));
+    const ok = loadWorktreeConfig(cwd);
+    assert.equal(ok.warning, undefined);
+    assert.deepEqual(ok.symlink, ["node_modules"]);
+  } finally {
+    cleanup();
+  }
+});

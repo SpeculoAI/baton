@@ -8,20 +8,48 @@ import type { Author, Effort, RulesMode, ScopeOnViolation, TaskMode } from "./ty
 
 const MAX_WAIT_SECONDS = 55;
 const PROGRESS_MS = 15_000;
+const DEFAULT_PACKAGE_JSON = new URL("../package.json", import.meta.url);
 const FILES_SCHEMA = z.array(z.string()).optional().describe("Files to focus on. Use path:N or path:N-M to inline excerpts. Sensitive files are rejected for excerpts.");
 
+function readPackageVersion(packageJsonPath: string | URL): string | undefined {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(packageJsonPath, "utf8")) as { version?: unknown };
+    return typeof parsed.version === "string" ? parsed.version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function withStaleVersionWarning(value: unknown, startedVersion: string, packageJsonPath: string | URL): unknown {
+  const currentVersion = readPackageVersion(packageJsonPath);
+  if (!currentVersion || currentVersion === startedVersion) return value;
+  const note = `Baton was updated on disk (${startedVersion} -> ${currentVersion}). Restart this host session to load the updated skills and MCP.`;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const obj = value as Record<string, unknown>;
+  const warning = typeof obj.warning === "string" && obj.warning ? `${obj.warning}\n${note}` : note;
+  return { ...obj, warning };
+}
+
 // Each tool only delegates to tasks.ts; the MCP process keeps no task state, so tasks remain readable after a restart.
-async function respond(run: () => unknown): Promise<{ content: { type: "text"; text: string }[] }> {
+async function respond(
+  run: () => unknown,
+  startedVersion: string,
+  packageJsonPath: string | URL,
+): Promise<{ content: { type: "text"; text: string }[] }> {
   let value: unknown;
   try { value = await run(); } catch (error) {
     value = { status: "failed", summary: redact((error as Error).message) };
   }
+  value = withStaleVersionWarning(value, startedVersion, packageJsonPath);
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }
 
-export function createServer(): McpServer {
-  const server = new McpServer({ name: "baton", version: JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version });
-  server.registerTool("list_agents", { description: "List local CLIs available for delegation and whether each is installed." }, () => respond(() => ({ agents: agents() })));
+export function createServer(options: { packageJsonPath?: string | URL } = {}): McpServer {
+  const packageJsonPath = options.packageJsonPath ?? DEFAULT_PACKAGE_JSON;
+  const startedVersion = readPackageVersion(packageJsonPath) ?? "0.0.0";
+  const call = (run: () => unknown) => respond(run, startedVersion, packageJsonPath);
+  const server = new McpServer({ name: "baton", version: startedVersion });
+  server.registerTool("list_agents", { description: "List local CLIs available for delegation and whether each is installed." }, () => call(() => ({ agents: agents() })));
   server.registerTool("delegate_task", {
     description: "Delegate a bounded task to another local AI CLI. Returns task_id immediately (status=running); the task runs in a separate process and survives exit of this MCP process or the host session. Then use task_wait for a bounded wait.",
     inputSchema: {
@@ -42,7 +70,7 @@ export function createServer(): McpServer {
       rules: z.enum(["check", "pointer", "off"]).optional().describe("Project rules discovery; default check. pointer injects unread rule paths into the first-turn prompt."),
       check: z.string().optional().describe("Shell command Baton runs in the task cwd after each successful turn; a non-zero exit ends the turn as check_failed."),
     },
-  }, (args) => respond(() => start({
+  }, (args) => call(() => start({
     target: args.target_agent, prompt: args.prompt, files: args.files, cwd: args.cwd,
     reasoningEffort: args.reasoning_effort as Effort | undefined, model: args.model,
     idleTimeout: args.idle_timeout_seconds, maxDuration: args.max_duration_seconds,
@@ -55,11 +83,11 @@ export function createServer(): McpServer {
   server.registerTool("task_status", {
     description: "Get a task's current status. While running, includes liveness (active/quiet/orphaned) and quiet_for_s.",
     inputSchema: { task_id: z.string() },
-  }, (args) => respond(() => status(args.task_id)));
+  }, (args) => call(() => status(args.task_id)));
   server.registerTool("task_wait", {
     description: `Bounded wait: returns as soon as any task leaves running; if still running at wait_seconds (default 50, max ${MAX_WAIT_SECONDS}), returns running and the caller can simply call again.`,
     inputSchema: { task_ids: z.array(z.string()).min(1), wait_seconds: z.number().optional() },
-  }, (args, extra) => respond(async () => {
+  }, (args, extra) => call(async () => {
     const seconds = Math.min(Math.max(args.wait_seconds ?? 50, 0), MAX_WAIT_SECONDS);
     const token = extra?._meta?.progressToken;
     let step = 0;
@@ -73,18 +101,18 @@ export function createServer(): McpServer {
   server.registerTool("task_result", {
     description: "Get the agent's full final message of a finished turn (default: the latest), without the tool-call transcript. task_status/task_wait only carry the one-line summary.",
     inputSchema: { task_id: z.string(), turn: z.number().int().optional() },
-  }, (args) => respond(() => result(args.task_id, args.turn)));
+  }, (args) => call(() => result(args.task_id, args.turn)));
   server.registerTool("task_diff", {
     description: "Net change of an --isolate task since its worktree was created (worker commits, edits and new files; Baton's own worktree files excluded). stat=true returns a diffstat instead of the patch.",
     inputSchema: { task_id: z.string(), stat: z.boolean().optional() },
-  }, (args) => respond(() => ({ task_id: args.task_id, diff: diff(args.task_id, { stat: args.stat }) })));
+  }, (args) => call(() => ({ task_id: args.task_id, diff: diff(args.task_id, { stat: args.stat }) })));
   server.registerTool("task_apply", {
     description: "Bring an --isolate task's net change onto the source repo's current branch as one local commit (three-way cherry-pick; never pushes). Refuses, changing nothing, on staged changes, overlapping dirty or untracked files, an operation in progress, or a conflict. remove=true then deletes the worktree and branch. Only with the user's consent.",
     inputSchema: {
       task_id: z.string(), remove: z.boolean().optional(),
       message: z.string().optional().describe("Full commit message. Baton appends its trailers."),
     },
-  }, (args) => respond(() => apply(args.task_id, { remove: args.remove, message: args.message })));
+  }, (args) => call(() => apply(args.task_id, { remove: args.remove, message: args.message })));
   server.registerTool("task_reply", {
     description: "Start the next turn when the task has a session and its status is needs_input, success, scope_violation, readonly_violation, check_failed, quota_exceeded, not_authenticated, or failed with failure_reason in supervisor_exit, model_unavailable, pre_work_failed. Use as=human for the user's words. The default is host. Returns busy while running.",
     inputSchema: {
@@ -97,7 +125,7 @@ export function createServer(): McpServer {
       check: z.string().optional().describe("Replace the check command for future turns. Pass an empty string to clear it."),
       model: z.string().optional().describe("Override the model for future turns (cursor, codex, claude or kimi). Pass an empty string to clear it."),
     },
-  }, (args) => respond(() => reply(args.task_id, args.prompt, (args.as ?? "host") as Author, args.files, {
+  }, (args) => call(() => reply(args.task_id, args.prompt, (args.as ?? "host") as Author, args.files, {
     scope: args.scope,
     scopeOnViolation: args.scope_on_violation,
     check: args.check,
@@ -106,11 +134,11 @@ export function createServer(): McpServer {
   server.registerTool("task_cancel", {
     description: "Stop a running task (kills the whole process group).",
     inputSchema: { task_id: z.string() },
-  }, (args) => respond(() => cancel(args.task_id)));
+  }, (args) => call(() => cancel(args.task_id)));
   server.registerTool("task_list", {
     description: "List tasks, newest update first. By default lists only tasks under cwd (or BATON_CWD); all=true lists everything.",
     inputSchema: { all: z.boolean().optional(), cwd: z.string().optional() },
-  }, (args) => respond(() => ({ tasks: ls(args.all ?? false, args.cwd ?? process.env.BATON_CWD ?? process.cwd()) })));
+  }, (args) => call(() => ({ tasks: ls(args.all ?? false, args.cwd ?? process.env.BATON_CWD ?? process.cwd()) })));
   return server;
 }
 

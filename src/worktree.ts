@@ -14,6 +14,7 @@ export type WorktreeConfig = {
   post_create: string[];
   /** When false, skip rulesync generate in new worktrees. Default true. */
   rulesync?: boolean;
+  warning?: string;
 };
 
 export type WorktreeMeta = {
@@ -173,6 +174,8 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+const WORKTREE_CONFIG_KEYS = ["dir", "base", "copy", "symlink", "post_create", "rulesync"] as const;
+
 export function loadWorktreeConfig(repo: string): WorktreeConfig {
   const file = path.join(repo, ".baton.json");
   if (!fs.existsSync(file)) return { copy: [], symlink: [], post_create: [] };
@@ -182,17 +185,23 @@ export function loadWorktreeConfig(repo: string): WorktreeConfig {
   } catch (error) {
     throw new Error(`.baton.json is invalid: ${(error as Error).message}`);
   }
-  const section = raw && typeof raw === "object" && "worktree" in raw
-    ? (raw as { worktree?: Record<string, unknown> }).worktree
-    : undefined;
-  if (!section || typeof section !== "object") return { copy: [], symlink: [], post_create: [] };
+  const rawObj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined;
+  const section = rawObj && "worktree" in rawObj ? rawObj.worktree : undefined;
+  if (!section || typeof section !== "object" || Array.isArray(section)) {
+    const misplaced = rawObj ? WORKTREE_CONFIG_KEYS.filter((key) => key in rawObj) : [];
+    const warning = misplaced.length
+      ? `.baton.json has top-level ${misplaced.join(", ")} without a "worktree" section; these keys are ignored. Move them under {"worktree": {...}}.`
+      : undefined;
+    return { copy: [], symlink: [], post_create: [], ...(warning ? { warning } : {}) };
+  }
+  const wt = section as Record<string, unknown>;
   return {
-    dir: typeof section.dir === "string" ? section.dir : undefined,
-    base: typeof section.base === "string" ? section.base : undefined,
-    copy: strings(section.copy),
-    symlink: strings(section.symlink),
-    post_create: strings(section.post_create),
-    rulesync: typeof section.rulesync === "boolean" ? section.rulesync : undefined,
+    dir: typeof wt.dir === "string" ? wt.dir : undefined,
+    base: typeof wt.base === "string" ? wt.base : undefined,
+    copy: strings(wt.copy),
+    symlink: strings(wt.symlink),
+    post_create: strings(wt.post_create),
+    rulesync: typeof wt.rulesync === "boolean" ? wt.rulesync : undefined,
   };
 }
 
@@ -297,10 +306,15 @@ export function addWorktree(
   assertNotNestedWorktree(cwd);
   const repo = resolveRepoRoot(cwd);
   const cfg = loadWorktreeConfig(repo);
-  const warning = options.warnMissingPostCreate && !cfg.post_create.length && fs.existsSync(path.join(repo, "pnpm-workspace.yaml"))
-    ? "Running pnpm in this worktree can rewrite the main repository's node_modules/.bin shims to point into the worktree. Configure .baton.json to install dependencies separately: " +
-      '{"worktree":{"post_create":["pnpm install --offline --frozen-lockfile"]}}'
-    : undefined;
+  const warnings: string[] = [];
+  if (cfg.warning) warnings.push(cfg.warning);
+  if (options.warnMissingPostCreate && !cfg.post_create.length && fs.existsSync(path.join(repo, "pnpm-workspace.yaml"))) {
+    warnings.push(
+      "Running pnpm in this worktree can rewrite the main repository's node_modules/.bin shims to point into the worktree. Configure .baton.json to install dependencies separately: " +
+      '{"worktree":{"post_create":["pnpm install --offline --frozen-lockfile"]}}',
+    );
+  }
+  const warning = warnings.length ? warnings.join("\n") : undefined;
   const root = resolveWorktreeRoot(repo, cfg);
   const gitignore_updated = ensureIgnored(repo, root);
   fs.mkdirSync(root, { recursive: true });

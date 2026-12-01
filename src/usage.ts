@@ -127,7 +127,7 @@ export const COMMANDS = {
         options: {
           name: { type: "string", arg: "id", desc: "Worktree name (default random hex)" },
           branch: { type: "string", arg: "name", desc: "Branch to create (default baton/<name>)" },
-          base: { type: "string", arg: "ref", desc: "Ref to start from (default .baton.json base, main, master, or HEAD)" },
+          base: { type: "string", arg: "ref", desc: "Ref to start from (default .baton.json worktree.base, main, master, or HEAD)" },
         },
       },
       ls: {

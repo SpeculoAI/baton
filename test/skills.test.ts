@@ -127,3 +127,12 @@ test("setup: Node >= 20.17; installs the global package when the command is miss
   assert.match(setup, /--model/);
   assert.match(setup, /--scope/);
 });
+
+test("skills show full .baton.json worktree key (#120) and warn without blocking when CLI is newer (#119)", () => {
+  for (const name of ["baton-rescue", "baton-orchestrate"]) {
+    const text = read(name);
+    assert.ok(text.includes('{"worktree":{"post_create":["pnpm install --offline --frozen-lockfile"]}}'), name);
+    assert.match(text, /newer version than this skill[\s\S]{0,160}restart/i, name);
+    assert.match(text, /do not self-update[\s\S]{0,80}do not block/i, name);
+  }
+});
