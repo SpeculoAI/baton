@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "sortImports": {},
+  "sortPackageJson": false,
+  "ignorePatterns": [
+    "dist/**",
+    ".coverage/**",
+    ".worktrees/**",
+    ".worktree/**",
+    "node_modules/**",
+    "package-lock.json",
+    "test/fixtures/**",
+    "test/tmp-*/**",
+    "*.md",
+    "docs/**",
+    "skills/**",
+    "tasks/**",
+    ".rulesync/**",
+    ".agents/**",
+    ".claude/**",
+    ".cursor/**"
+  ]
+}

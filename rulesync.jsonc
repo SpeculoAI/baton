@@ -1,0 +1,6 @@
+{
+  "$schema": "https://github.com/dyoshikawa/rulesync/releases/latest/download/config-schema.json",
+  "targets": ["claudecode", "codexcli", "cursor", "antigravity-cli"],
+  "features": ["rules", "mcp", "subagents", "skills", "hooks"],
+  "delete": false,
+}

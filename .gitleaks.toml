@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore generated artifacts, dependencies, and fixture data."
+paths = ['''^dist/''', '''^\.coverage/''', '''^node_modules/''', '''^package-lock\.json$''']

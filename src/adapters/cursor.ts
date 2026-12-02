@@ -1,15 +1,26 @@
-import type { Adapter, BatonEvent, Effort, EventData, ToolKind, TurnUsage } from "../types.ts";
-import { redact } from "../redact.ts";
+import { redact } from "#src/shared/redact";
+import type { Adapter, BatonEvent, Effort, EventData, ToolKind, TurnUsage } from "#src/types";
+
 import { authHit, shellIntent, usageEvent, which } from "./common.ts";
 
 const AUTH = ["not authenticated", "please log in", "agent login"];
 const KINDS = new Map<string, ToolKind>([
-  ["read", "read"], ["grep", "search"], ["glob", "search"],
-  ["edit", "edit"], ["delete", "edit"], ["shell", "shell"],
+  ["read", "read"],
+  ["grep", "search"],
+  ["glob", "search"],
+  ["edit", "edit"],
+  ["delete", "edit"],
+  ["shell", "shell"],
 ]);
 
 function normalizeUsage(raw: TurnUsage["raw"]): Omit<TurnUsage, "raw"> | undefined {
-  const { inputTokens, cacheReadTokens: cached_input, cacheWriteTokens, outputTokens: output, reasoningTokens: reasoning } = raw;
+  const {
+    inputTokens,
+    cacheReadTokens: cached_input,
+    cacheWriteTokens,
+    outputTokens: output,
+    reasoningTokens: reasoning,
+  } = raw;
   const input = inputTokens + cached_input + cacheWriteTokens;
   if (![input, cached_input, output].every(Number.isFinite)) return undefined;
   return { input, cached_input, output, ...(reasoning === undefined ? {} : { reasoning }) };
@@ -20,7 +31,11 @@ function event(data: EventData): BatonEvent[] {
 }
 
 function parse(line: string): any {
-  try { return JSON.parse(line); } catch { return null; }
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -32,7 +47,10 @@ export function resolveCursorModelArg(
   model: string | null | undefined,
   effort: Effort | null | undefined,
 ): string | null {
-  if (effort) throw new Error("cursor does not support --effort; pick a model id that embeds the tier (see `cursor-agent --list-models`), e.g. --model gpt-5.3-codex-high.");
+  if (effort)
+    throw new Error(
+      "cursor does not support --effort; pick a model id that embeds the tier (see `cursor-agent --list-models`), e.g. --model gpt-5.3-codex-high.",
+    );
   const id = typeof model === "string" ? model.trim() : "";
   return id || null;
 }
@@ -66,11 +84,18 @@ export const cursor: Adapter = {
   },
   sessionIdFrom(line) {
     const obj = parse(line);
-    return obj?.type === "system" && obj.subtype === "init" && typeof obj.session_id === "string" ? obj.session_id : null;
+    return obj?.type === "system" && obj.subtype === "init" && typeof obj.session_id === "string"
+      ? obj.session_id
+      : null;
   },
   modelFrom(line) {
     const obj = parse(line);
-    return obj?.type === "system" && obj.subtype === "init" && typeof obj.model === "string" && obj.model.trim() ? obj.model.trim() : null;
+    return obj?.type === "system" &&
+      obj.subtype === "init" &&
+      typeof obj.model === "string" &&
+      obj.model.trim()
+      ? obj.model.trim()
+      : null;
   },
   parseLine(line) {
     const obj = parse(line);
@@ -91,16 +116,25 @@ export const cursor: Adapter = {
       const name = key.replace(/ToolCall$/, "");
       const args = call.args ?? {};
       const kind = KINDS.get(name) ?? "other";
-      const intent = obj.subtype === "started" && kind === "shell" && typeof args.command === "string"
-        ? shellIntent(args.command) : undefined;
-      const detail = redact(String(args.command ?? args.path ?? JSON.stringify(args))).slice(0, 200);
-      if (obj.subtype === "started") return event({ type: "tool_call", name, kind, ...(intent ? { intent } : {}), detail });
-      if (obj.subtype === "completed") return event({ type: "tool_result", name, ok: Boolean(call.result?.success), detail });
+      const intent =
+        obj.subtype === "started" && kind === "shell" && typeof args.command === "string"
+          ? shellIntent(args.command)
+          : undefined;
+      const detail = redact(String(args.command ?? args.path ?? JSON.stringify(args))).slice(
+        0,
+        200,
+      );
+      if (obj.subtype === "started")
+        return event({ type: "tool_call", name, kind, ...(intent ? { intent } : {}), detail });
+      if (obj.subtype === "completed")
+        return event({ type: "tool_result", name, ok: Boolean(call.result?.success), detail });
       return null;
     }
     if (obj.type === "result") {
       // The assistant event already carries the final text.
-      const errors = obj.is_error ? event({ type: "error", text: redact(String(obj.result ?? "cursor returned an error")) }) : [];
+      const errors = obj.is_error
+        ? event({ type: "error", text: redact(String(obj.result ?? "cursor returned an error")) })
+        : [];
       const usage = usageEvent(obj.usage, normalizeUsage);
       return usage ? [...errors, ...event(usage)] : errors;
     }

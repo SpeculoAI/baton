@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Adapter, EventData, ShellIntent, TurnUsage } from "../types.ts";
 
-const VERIFY_COMMAND = /^(?:npm|pnpm|yarn|npx|node[ \t]+--test|vitest|jest|tsc|eslint|prettier|pytest|go[ \t]+test|cargo|make)(?=\s|$)/;
-const EXPLORE_COMMAND = /^(?:rg|grep|cat|sed[ \t]+-n|head|tail|ls|find|fd|wc|nl|tree|stat|git[ \t]+(?:status|log|show|diff|grep|ls-files|blame)|codegraph)(?=\s|$)/;
+import type { Adapter, EventData, ShellIntent, TurnUsage } from "#src/types";
+
+const VERIFY_COMMAND =
+  /^(?:npm|pnpm|yarn|npx|node[ \t]+--test|vitest|jest|tsc|eslint|prettier|pytest|go[ \t]+test|cargo|make)(?=\s|$)/;
+const EXPLORE_COMMAND =
+  /^(?:rg|grep|cat|sed[ \t]+-n|head|tail|ls|find|fd|wc|nl|tree|stat|git[ \t]+(?:status|log|show|diff|grep|ls-files|blame)|codegraph)(?=\s|$)/;
 
 export function shellIntent(command: string): ShellIntent | undefined {
   const text = command.trim();
@@ -23,7 +26,8 @@ export function shellIntent(command: string): ShellIntent | undefined {
   segments.push(body.slice(start));
   const commands = segments.map((segment) => segment.trim()).filter(Boolean);
   if (commands.some((segment) => VERIFY_COMMAND.test(segment))) return "verify";
-  if (commands.length && commands.every((segment) => EXPLORE_COMMAND.test(segment))) return "explore";
+  if (commands.length && commands.every((segment) => EXPLORE_COMMAND.test(segment)))
+    return "explore";
   return undefined;
 }
 
@@ -33,7 +37,9 @@ export function usageEvent(
 ): Extract<EventData, { type: "usage" }> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw: TurnUsage["raw"] = Object.fromEntries(
-    Object.entries(value).filter(([, count]) => typeof count === "number" && Number.isFinite(count)),
+    Object.entries(value).filter(
+      ([, count]) => typeof count === "number" && Number.isFinite(count),
+    ),
   );
   const usage = normalize(raw);
   return usage && { type: "usage", ...usage, raw };
@@ -41,13 +47,17 @@ export function usageEvent(
 
 // Windows variable names are case-insensitive ("Path"), but a copied env object is not.
 const envValue = (env: NodeJS.ProcessEnv, key: string) =>
-  process.platform === "win32" ? env[key] ?? env[Object.keys(env).find((name) => name.toUpperCase() === key) ?? key] : env[key];
+  process.platform === "win32"
+    ? (env[key] ?? env[Object.keys(env).find((name) => name.toUpperCase() === key) ?? key])
+    : env[key];
 
 // Windows: only the extensions cross-spawn can run. The extensionless npm shim next to a .cmd is a sh script and must not match.
 function fileNames(name: string, env: NodeJS.ProcessEnv): string[] {
   if (process.platform !== "win32") return [name];
   const runnable = [".com", ".exe", ".bat", ".cmd"];
-  const exts = (envValue(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD").split(";").map((ext) => ext.toLowerCase());
+  const exts = (envValue(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD")
+    .split(";")
+    .map((ext) => ext.toLowerCase());
   return exts.filter((ext) => runnable.includes(ext)).map((ext) => name + ext);
 }
 
@@ -81,13 +91,23 @@ const CMD_UNSAFE = /[\r\n&|<>^%!"()]/;
 const WIN_CMDLINE_MAX = 32767;
 
 /** For CLIs that take the prompt in argv: refuse what Windows would truncate or reinterpret, instead of running a damaged prompt. */
-export function assertArgvSafe(bin: string, args: string[], platform: NodeJS.Platform = process.platform, hint?: string) {
+export function assertArgvSafe(
+  bin: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+  hint?: string,
+) {
   if (platform !== "win32") return;
   const base = path.win32.basename(bin);
   if (/\.(cmd|bat)$/i.test(base) && args.some((arg) => CMD_UNSAFE.test(arg))) {
-    throw new Error(`${base} is a .cmd/.bat shim: Windows runs it through cmd.exe, which cuts a multi-line prompt at the first newline and cannot safely pass & | < > ^ % ! " ( ).${hint ? ` ${hint}` : ""}`);
+    throw new Error(
+      `${base} is a .cmd/.bat shim: Windows runs it through cmd.exe, which cuts a multi-line prompt at the first newline and cannot safely pass & | < > ^ % ! " ( ).${hint ? ` ${hint}` : ""}`,
+    );
   }
   // shortcut: counts each argument plus quotes and a space, ignoring escape growth; exact enough to fail before CreateProcess does.
   const length = [bin, ...args].reduce((sum, arg) => sum + arg.length + 3, 0);
-  if (length > WIN_CMDLINE_MAX) throw new Error(`The command line is ${length} characters; Windows allows at most ${WIN_CMDLINE_MAX}.`);
+  if (length > WIN_CMDLINE_MAX)
+    throw new Error(
+      `The command line is ${length} characters; Windows allows at most ${WIN_CMDLINE_MAX}.`,
+    );
 }
