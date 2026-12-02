@@ -1,7 +1,10 @@
+import os from "node:os";
+import path from "node:path";
+
 import { redact } from "#src/shared/redact";
 import type { Adapter, BatonEvent, EventData, SpawnSpec, ToolKind } from "#src/types";
 
-import { assertArgvSafe, authHit, shellIntent, which } from "./common.ts";
+import { assertArgvSafe, authHit, readTopLevelTomlString, shellIntent, which } from "./common.ts";
 
 // Verified 2026-11-26 (kimi 2.8.0): stderr when no account or model is set up.
 const AUTH = ["no model configured", "use /login"];
@@ -15,6 +18,11 @@ const KINDS = new Map<string, ToolKind>([
   ["Write", "edit"],
   ["Bash", "shell"],
 ]);
+
+function readKimiDefaultModel(env: NodeJS.ProcessEnv): string | null {
+  const home = env.KIMI_HOME?.trim() || path.join(os.homedir(), ".kimi-code");
+  return readTopLevelTomlString(path.join(home, "config.toml"), "default_model");
+}
 
 function stamp(data: EventData): BatonEvent {
   return { ts: new Date().toISOString(), turn: 0, ...data };
@@ -30,21 +38,40 @@ function parse(line: string): any {
 
 export const kimi: Adapter = {
   id: "kimi",
-  // No readonlyEnforcement: -p always runs with auto permission and cannot take --plan (verified 2026-11-26, kimi 2.8.0).
-  // `--agent explore` is read-only but its sessions fail to resume ("tool \"Agent\" is not declared"), so reply would break.
-  // Verified 2026-11-26: AGENTS.md and .kimi-code/AGENTS.md at every level from the git root to cwd; CLAUDE.md is not read.
-  rules: {
-    files: ["AGENTS.md", ".kimi-code/AGENTS.md"],
-    rulesyncTarget: "kimi-code",
-    gates: {
-      mcp: "Project .kimi-code/mcp.json loads under kimi -p only in a trusted workspace (or with KIMI_CODE_TRUST_WORKSPACE=1); Baton sets neither.",
-      hooks: "rulesync writes kimi-code hooks only with --global; project hooks are not generated.",
+  capabilities: {
+    model: { support: "supported", resolve: (value) => value.trim() },
+    // kimi has no thinking-effort flag (only config.toml [thinking] effort). Verified 2026-11-26, kimi 2.8.0.
+    effort: {
+      support: "unsupported",
+      reason: "kimi has no command-line thinking-effort flag",
+      hint: "set effort in config.toml under [thinking]",
+    },
+    // -p always runs with auto permission and cannot take --plan (verified 2026-11-26, kimi 2.8.0).
+    // `--agent explore` is read-only but its sessions fail to resume ("tool \"Agent\" is not declared"), so reply would break.
+    readonly: {
+      support: "degraded",
+      reason: "kimi -p cannot take a read-only mode; Baton falls back to a git post-check",
+      resolve: () => "none",
+    },
+    usage: { support: "unsupported", reason: "kimi stream-json output has no usage" },
+    modelDiscovery: { support: "supported", source: "config", read: readKimiDefaultModel },
+    // Verified 2026-11-26: AGENTS.md and .kimi-code/AGENTS.md at every level from the git root to cwd; CLAUDE.md is not read.
+    rules: {
+      support: "supported",
+      files: ["AGENTS.md", ".kimi-code/AGENTS.md"],
+      rulesyncTarget: "kimi-code",
+      importSource: { label: "AGENTS.md", files: ["AGENTS.md", ".kimi-code/AGENTS.md"] },
+      gates: {
+        mcp: "Project .kimi-code/mcp.json loads under kimi -p only in a trusted workspace (or with KIMI_CODE_TRUST_WORKSPACE=1); Baton sets neither.",
+        hooks:
+          "rulesync writes kimi-code hooks only with --global; project hooks are not generated.",
+      },
     },
   },
   resolve(env) {
     return which(["kimi"], env);
   },
-  build({ bin, prompt, sessionId, reasoningEffort, model }) {
+  build({ bin, prompt, sessionId, model }) {
     // Verified 2026-11-26 (kimi 2.8.0): -p has no stdin form (`-p -` is taken literally), so the prompt goes in argv.
     const args = ["-p", prompt, "--output-format", "stream-json"];
     // Verified 2026-11-26: -m is honoured on -S resume, so pass it every turn.
@@ -59,9 +86,6 @@ export const kimi: Adapter = {
     );
     const spec: SpawnSpec = { command: bin, args, stdin: null };
     if (modelArg) spec.modelArg = modelArg;
-    // kimi has no thinking-effort flag (only config.toml [thinking] effort).
-    if (reasoningEffort)
-      spec.warning = `kimi has no command-line thinking effort; --effort ${reasoningEffort} was ignored.`;
     return spec;
   },
   sessionIdFrom(line) {

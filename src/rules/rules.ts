@@ -5,6 +5,7 @@ import path from "node:path";
 import spawn from "cross-spawn";
 
 import { which } from "#src/adapters/common";
+import { adapters } from "#src/adapters/index";
 import { redact } from "#src/shared/redact";
 import type { EnvFeature, RuleSupport, RulesyncReport } from "#src/types";
 
@@ -19,24 +20,26 @@ const ALL_FEATURES = [
 ] as const;
 const GATE_FEATURES: EnvFeature[] = ["mcp", "hooks"];
 
-/** Rule entries scanned at each directory level (union across adapters). */
-export const RULE_ENTRIES = [
-  "CLAUDE.md",
-  ".claude/CLAUDE.md",
-  "CLAUDE.local.md",
-  "AGENTS.md",
-  "AGENTS.override.md",
-  "GEMINI.md",
-  ".agents/AGENTS.md",
-  ".agents/GEMINI.md",
-  ".agents/rules",
-  ".agent/rules",
-  ".kimi-code/AGENTS.md",
-  ".cursor/rules",
-  ".cursorrules",
-] as const;
+function declaredRuleFiles(): string[] {
+  const files = new Set<string>();
+  for (const adapter of Object.values(adapters)) {
+    const rules = adapter.capabilities.rules;
+    if (rules.support !== "supported") continue;
+    for (const file of rules.files) files.add(file);
+  }
+  return [...files];
+}
 
-const DIR_ENTRIES = new Set<string>([".agents/rules", ".agent/rules", ".cursor/rules"]);
+/** Rule entries scanned at each directory level (union across adapters). */
+export const RULE_ENTRIES = declaredRuleFiles();
+
+// Basename without a dot is a directory (`.cursor/rules`). `.cursorrules` stays a file.
+function isDirectoryName(entry: string): boolean {
+  const base = entry.split("/").pop() ?? entry;
+  return !base.includes(".");
+}
+
+const DIR_ENTRIES = new Set(RULE_ENTRIES.filter(isDirectoryName));
 
 /** Nearest git toplevel, or null when cwd is not inside a repo. */
 export function rulesGitRoot(cwd: string): string | null {

@@ -1,3 +1,14 @@
+import { ADAPTER_IDS, targetsSupporting } from "#src/adapters/index";
+
+function listed(ids: readonly string[]): string {
+  if (ids.length < 2) return ids.join("");
+  return `${ids.slice(0, -1).join(", ")} or ${ids[ids.length - 1]}`;
+}
+
+const targetList = listed(ADAPTER_IDS);
+const modelList = listed(targetsSupporting("model"));
+const effortList = listed(targetsSupporting("effort"));
+
 /** One table per subcommand: cli.ts parses with `options`, and `--help` renders from the same entries. */
 type Opt = {
   type: "string" | "boolean";
@@ -72,7 +83,7 @@ export const COMMANDS = {
       target: {
         type: "string",
         arg: "agent",
-        desc: "Agent CLI to run: codex, claude, cursor, agy or kimi (required)",
+        desc: `Agent CLI to run: ${targetList} (required)`,
       },
       prompt: { type: "string", arg: "text", desc: "Task prompt; read from stdin when omitted" },
       cwd: {
@@ -84,12 +95,12 @@ export const COMMANDS = {
       effort: {
         type: "string",
         arg: "low|medium|high|ultra",
-        desc: "Reasoning effort, mapped to the CLI's native flag (not cursor)",
+        desc: `Reasoning effort for ${effortList}`,
       },
       model: {
         type: "string",
         arg: "id",
-        desc: "Model id for cursor, codex, claude or kimi; kept across reply",
+        desc: `Model id for ${modelList}; kept across reply`,
       },
       "idle-timeout": {
         type: "string",
@@ -223,7 +234,7 @@ export const COMMANDS = {
       model: {
         type: "string",
         arg: "id",
-        desc: "Override the model for future turns (cursor, codex, claude or kimi); pass an empty string to clear it",
+        desc: `Override the model for future turns (${modelList}); pass an empty string to clear it`,
       },
     },
     notes: [
@@ -239,7 +250,7 @@ export const COMMANDS = {
     usage: "baton stats [--target <agent>] [--since <date|Nd>] [--all]",
     summary: "Show first-turn activity, token usage and rework by agent for stopped jobs.",
     options: {
-      target: { type: "string", arg: "agent", desc: "Include jobs for this agent only" },
+      target: { type: "string", arg: "agent", desc: `Include jobs for one of ${targetList}` },
       since: {
         type: "string",
         arg: "date|Nd",

@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import spawn from "cross-spawn";
 
 import { which } from "#src/adapters/common";
-import { adapters } from "#src/adapters/index";
+import { getAdapter } from "#src/adapters/index";
 import { batonHome } from "#src/core/store";
 import type { RulesyncConfig } from "#src/rules/rules";
 import { readGlobalConfig, resolveRulesyncDir, setBatonRef } from "#src/rules/rulesync-channel";
@@ -359,9 +359,8 @@ function rulesyncCovers(targets: RulesyncConfig["targets"], target: string): boo
 function coverageWarnings(targets: RulesyncConfig["targets"], env: NodeJS.ProcessEnv): string[] {
   const warnings: string[] = [];
   for (const host of detectedHosts(env)) {
-    const target = Object.hasOwn(adapters, host.id)
-      ? adapters[host.id]!.rules?.rulesyncTarget
-      : undefined;
+    const rules = getAdapter(host.id)?.capabilities.rules;
+    const target = rules?.support === "supported" ? rules.rulesyncTarget : undefined;
     if (!target) {
       warnings.push(`${host.id} has no rulesync target, so it will not receive the baton skill.`);
       continue;

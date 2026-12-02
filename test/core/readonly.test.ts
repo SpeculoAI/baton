@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { resolveReadonlyEnforcement } from "#src/core/tasks";
+import { getAdapter, resolveAdapterOptions } from "#src/adapters/index";
 import { sandbox } from "#test/helpers";
 
 function gitInit(cwd: string) {
@@ -15,52 +15,30 @@ function gitInit(cwd: string) {
   git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "init"]);
 }
 
-test("resolveReadonlyEnforcement: defaults to write; none is rejected; allow-weak closes the gap", () => {
-  assert.deepEqual(
-    resolveReadonlyEnforcement(
-      { id: "codex", readonlyEnforcement: "os-sandbox" },
-      undefined,
-      undefined,
-    ),
-    {},
-  );
-  assert.deepEqual(
-    resolveReadonlyEnforcement(
-      { id: "codex", readonlyEnforcement: "os-sandbox" },
-      "write",
-      undefined,
-    ),
-    {},
-  );
-  assert.deepEqual(
-    resolveReadonlyEnforcement(
-      { id: "codex", readonlyEnforcement: "os-sandbox" },
-      "readonly",
-      undefined,
-    ),
-    { mode: "readonly", enforcement: "os-sandbox" },
-  );
-  assert.throws(
-    () => resolveReadonlyEnforcement({ id: "future" }, "readonly", undefined),
-    /cannot enforce read-?only|--allow-weak/i,
-  );
-  assert.deepEqual(resolveReadonlyEnforcement({ id: "future" }, "readonly", true), {
-    mode: "readonly",
-    enforcement: "none",
+test("resolveAdapterOptions: write is the default; degraded readonly needs --allow-weak", () => {
+  const codex = getAdapter("codex");
+  const kimi = getAdapter("kimi");
+  if (!codex || !kimi) throw new Error("missing adapter");
+  assert.deepEqual(resolveAdapterOptions(codex, {}), { warnings: [] });
+  assert.deepEqual(resolveAdapterOptions(codex, { mode: "write" }), { warnings: [] });
+  assert.deepEqual(resolveAdapterOptions(codex, { mode: "readonly" }), {
+    readonly: "os-sandbox",
+    warnings: [],
   });
   assert.throws(
-    () =>
-      resolveReadonlyEnforcement(
-        { id: "codex", readonlyEnforcement: "os-sandbox" },
-        "readonly",
-        true,
-      ),
-    /no need for --allow-weak|--allow-weak is not needed/i,
+    () => resolveAdapterOptions(kimi, { mode: "readonly" }),
+    /cannot natively enforce --readonly:.*--allow-weak/,
+  );
+  const weak = resolveAdapterOptions(kimi, { mode: "readonly", allowWeak: true });
+  assert.equal(weak.readonly, "none");
+  assert.ok(weak.warnings.length > 0);
+  assert.throws(
+    () => resolveAdapterOptions(codex, { mode: "readonly", allowWeak: true }),
+    /does not need --allow-weak/,
   );
   assert.throws(
-    () =>
-      resolveReadonlyEnforcement({ id: "codex", readonlyEnforcement: "os-sandbox" }, "write", true),
-    /only (for|with|valid with) --mode readonly/i,
+    () => resolveAdapterOptions(codex, { mode: "write", allowWeak: true }),
+    /does not need --allow-weak/,
   );
 });
 

@@ -142,6 +142,8 @@ export async function supervise(id: string): Promise<void> {
   const turn = readTurn(id, meta.turn);
   const adapter = getAdapter(meta.target);
   if (!adapter) throw new Error("Unknown target.");
+  const discovery = adapter.capabilities.modelDiscovery;
+  const usageCap = adapter.capabilities.usage;
   const save = () => {
     meta.updated_at = new Date().toISOString();
     writeMeta(meta);
@@ -275,7 +277,8 @@ export async function supervise(id: string): Promise<void> {
       model: meta.model ?? null,
       mode: meta.mode ?? null,
     });
-    meta.warning = spec.warning;
+    if (spec.warning)
+      meta.warning = meta.warning ? `${meta.warning}; ${spec.warning}` : spec.warning;
     if (meta.mode !== "readonly" && !gitRepoRoot(meta.cwd)) {
       const note = "cwd is not a git repository; changes cannot be tracked or reverted.";
       meta.warning = meta.warning ? `${meta.warning}; ${note}` : note;
@@ -314,7 +317,10 @@ export async function supervise(id: string): Promise<void> {
       reader.on("line", (line) => {
         const session = stream === "stdout" ? adapter.sessionIdFrom(line) : null;
         if (session) meta.session_id = session;
-        const modelFromLine = stream === "stdout" ? adapter.modelFrom?.(line) : null;
+        const modelFromLine =
+          stream === "stdout" && discovery.support === "supported" && discovery.source === "stream"
+            ? discovery.read(line)
+            : null;
         if (modelFromLine) streamModel = modelFromLine;
         const events = stream === "stdout" ? adapter.parseLine(line) : null;
         if (events === null) {
@@ -415,7 +421,7 @@ export async function supervise(id: string): Promise<void> {
   turn.git_changes = gitChanges(meta.cwd, before, after);
   const { activity, usage } = summarizeEvents(metricEvents);
   let previousRaw: TurnUsage["raw"] | null | undefined = meta.turn === 1 ? null : undefined;
-  if (meta.turn > 1 && adapter.usageCumulative && usage) {
+  if (meta.turn > 1 && usageCap.support === "supported" && usageCap.cumulative && usage) {
     try {
       previousRaw = readTurn(id, meta.turn - 1).usage?.raw;
     } catch (error) {
@@ -426,7 +432,9 @@ export async function supervise(id: string): Promise<void> {
   turn.usage = turnUsage(adapter, usage, previousRaw);
   const argModel = spec?.modelArg || meta.model_argv || null;
   const configModel =
-    !streamModel && !argModel ? (adapter.defaultModel?.(process.env) ?? null) : null;
+    !streamModel && !argModel && discovery.support === "supported" && discovery.source === "config"
+      ? (discovery.read(process.env) ?? null)
+      : null;
   if (streamModel) {
     turn.model = streamModel;
     turn.model_source = "stream";

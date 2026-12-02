@@ -1,31 +1,16 @@
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { redact } from "#src/shared/redact";
 import type { Adapter, BatonEvent, EventData, TurnUsage } from "#src/types";
 
-import { authHit, shellIntent, usageEvent, which } from "./common.ts";
+import { authHit, readTopLevelTomlString, shellIntent, usageEvent, which } from "./common.ts";
 
 const AUTH = ["not logged in", "please log in", "authentication required", "codex login"];
 
 function readCodexConfigModel(env: NodeJS.ProcessEnv): string | null {
   const home = env.CODEX_HOME?.trim() || path.join(os.homedir(), ".codex");
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(home, "config.toml"), "utf8");
-  } catch {
-    return null;
-  }
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    if (line.startsWith("[")) break;
-    const match = /^model\s*=\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^']*)')/.exec(line);
-    const value = (match?.[1] ?? match?.[2])?.trim();
-    if (value) return value;
-  }
-  return null;
+  return readTopLevelTomlString(path.join(home, "config.toml"), "model");
 }
 
 function normalizeUsage(raw: TurnUsage["raw"]): Omit<TurnUsage, "raw"> | undefined {
@@ -41,23 +26,28 @@ function normalizeUsage(raw: TurnUsage["raw"]): Omit<TurnUsage, "raw"> | undefin
 
 export const codex: Adapter = {
   id: "codex",
-  usage: normalizeUsage,
-  usageCumulative: true,
-  readonlyEnforcement: "os-sandbox",
-  // Verified 2026-11-21/22: AGENTS.md (+ override). Project .codex/config.toml MCP/hooks need trust.
-  rules: {
-    files: ["AGENTS.md", "AGENTS.override.md"],
-    rulesyncTarget: "codexcli",
-    gates: {
-      mcp: "Project .codex/config.toml (where rulesync writes Codex MCP) loads only for trusted project paths; a baton worktree is a separate absolute path and does not inherit the main repo's trust_level.",
-      hooks:
-        "Project hooks require persisted hook trust; codex exec has --dangerously-bypass-hook-trust (Baton does not pass it).",
+  capabilities: {
+    model: { support: "supported", resolve: (value) => value.trim() },
+    effort: { support: "supported", resolve: (value) => value },
+    readonly: { support: "supported", resolve: () => "os-sandbox" },
+    usage: { support: "supported", cumulative: true, normalize: normalizeUsage },
+    modelDiscovery: { support: "supported", source: "config", read: readCodexConfigModel },
+    // Verified 2026-11-21/22: AGENTS.md (+ override). Project .codex/config.toml MCP/hooks need trust.
+    rules: {
+      support: "supported",
+      files: ["AGENTS.md", "AGENTS.override.md"],
+      rulesyncTarget: "codexcli",
+      importSource: { label: "AGENTS.md", files: ["AGENTS.md"] },
+      gates: {
+        mcp: "Project .codex/config.toml (where rulesync writes Codex MCP) loads only for trusted project paths; a baton worktree is a separate absolute path and does not inherit the main repo's trust_level.",
+        hooks:
+          "Project hooks require persisted hook trust; codex exec has --dangerously-bypass-hook-trust (Baton does not pass it).",
+      },
     },
   },
   resolve(env) {
     return which(["codex"], env);
   },
-  defaultModel: readCodexConfigModel,
   build({ bin, cwd, prompt, sessionId, reasoningEffort, model, mode }) {
     const lastMessagePath = path.join(os.tmpdir(), `baton-codex-${process.pid}-${Date.now()}.txt`);
     // `-m` is accepted by both `exec` and `exec resume` (codex-cli 0.171.0).

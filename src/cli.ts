@@ -4,6 +4,27 @@ import { parseArgs } from "node:util";
 
 import { which } from "#src/adapters/common";
 import {
+  ApplyInputSchema,
+  CancelInputSchema,
+  DiffInputSchema,
+  InstallInputSchema,
+  LsInputSchema,
+  parseCommandInput,
+  PruneInputSchema,
+  ReplyInputSchema,
+  ReportInputSchema,
+  ResultInputSchema,
+  RulesInitInputSchema,
+  StartInputSchema,
+  StatsInputSchema,
+  StatusInputSchema,
+  TailInputSchema,
+  WaitInputSchema,
+  WorktreeAddInputSchema,
+  WorktreeLsInputSchema,
+  WorktreeRmInputSchema,
+} from "#src/core/command-schemas";
+import {
   agents,
   start,
   status,
@@ -18,7 +39,7 @@ import {
   result as turnResult,
 } from "#src/core/tasks";
 import { addWorktree, listWorktrees, removeWorktree } from "#src/git/worktree";
-import { detectedHosts, hasInstallRecord, runInstall, type Action } from "#src/install/install";
+import { detectedHosts, hasInstallRecord, runInstall } from "#src/install/install";
 import {
   COMMANDS,
   commandList,
@@ -28,28 +49,9 @@ import {
   wantsHelp,
 } from "#src/install/usage";
 import { channelPrompt, findAiglobal } from "#src/rules/rulesync-channel";
-import {
-  mappedAgents,
-  rulesInit,
-  type InstallChoice,
-  type RulesInitResult,
-} from "#src/rules/rulesync-setup";
+import { mappedAgents, rulesInit, type RulesInitResult } from "#src/rules/rulesync-setup";
 import { redact } from "#src/shared/redact";
 import { packageVersion } from "#src/shared/version";
-
-import type { Author, Effort, ScopeOnViolation, TaskMode } from "./types.ts";
-
-function installChoice(value: string | undefined, flag: string): InstallChoice | undefined {
-  if (value === undefined) return undefined;
-  if (value === "project" || value === "global" || value === "skip") return value;
-  throw new Error(`${flag} must be project, global or skip.`);
-}
-
-function viaChoice(value: string | undefined): "plugin" | "rulesync" | undefined {
-  if (value === undefined) return undefined;
-  if (value === "plugin" || value === "rulesync") return value;
-  throw new Error("--via must be plugin or rulesync.");
-}
 
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
@@ -87,14 +89,21 @@ async function main(): Promise<void> {
       allowPositionals: true,
       options: COMMANDS.report.options,
     });
-    if (positionals.length > 1) throw new Error("report takes at most one task_id.");
-    const { buildReport, submitReport } = await import("#src/install/report");
-    const report = buildReport(positionals[0], {
+    const parsed = parseCommandInput(ReportInputSchema, {
+      taskId: positionals[0],
       title: values.title,
       body: values.body,
-      labels: values.label,
+      label: values.label,
+      submit: values.submit,
+      count: positionals.length,
     });
-    if (values.submit) {
+    const { buildReport, submitReport } = await import("#src/install/report");
+    const report = buildReport(parsed.taskId, {
+      title: parsed.title,
+      body: parsed.body,
+      labels: parsed.label,
+    });
+    if (parsed.submit) {
       result = submitReport(report);
       process.stdout.write(`${JSON.stringify(result)}\n`);
       return;
@@ -113,49 +122,56 @@ async function main(): Promise<void> {
       options: COMMANDS.start.options,
     });
     if (positionals.length) throw new Error("start takes no positional arguments.");
-    result = await start({
-      target: values.target || "",
-      prompt: values.prompt ?? fs.readFileSync(0, "utf8"),
-      cwd: values.cwd,
-      files: values.file,
-      reasoningEffort: values.effort as Effort | undefined,
-      model: values.model,
-      idleTimeout:
-        values["idle-timeout"] === undefined ? undefined : Number(values["idle-timeout"]),
-      maxDuration:
-        values["max-duration"] === undefined ? undefined : Number(values["max-duration"]),
-      scope: values.scope,
-      scopeOnViolation: values["scope-on-violation"] as ScopeOnViolation | undefined,
-      mode: values.mode as TaskMode | undefined,
-      allowWeak: values["allow-weak"],
-      isolate: values.isolate,
-      allowDirty: values["allow-dirty"],
-      rules: values.rules as import("./types.ts").RulesMode | undefined,
-      check: values.check,
-    });
+    result = await start(
+      parseCommandInput(StartInputSchema, {
+        target: values.target || "",
+        prompt: values.prompt ?? fs.readFileSync(0, "utf8"),
+        cwd: values.cwd,
+        files: values.file,
+        reasoningEffort: values.effort,
+        model: values.model,
+        idleTimeout:
+          values["idle-timeout"] === undefined ? undefined : Number(values["idle-timeout"]),
+        maxDuration:
+          values["max-duration"] === undefined ? undefined : Number(values["max-duration"]),
+        scope: values.scope,
+        scopeOnViolation: values["scope-on-violation"],
+        mode: values.mode,
+        allowWeak: values["allow-weak"],
+        isolate: values.isolate,
+        allowDirty: values["allow-dirty"],
+        rules: values.rules,
+        check: values.check,
+      }),
+    );
     if ((result as { status: string }).status !== "running") process.exitCode = 1;
   } else if (command === "status") {
-    if (args.length !== 1) throw new Error("status requires one task_id.");
-    result = status(args[0]);
+    const parsed = parseCommandInput(StatusInputSchema, {
+      taskId: args.length === 1 ? args[0] : "",
+    });
+    result = status(parsed.taskId);
   } else if (command === "reply") {
     const { values, positionals } = parseArgs({
       args,
       allowPositionals: true,
       options: COMMANDS.reply.options,
     });
-    if (positionals.length !== 1) throw new Error("reply requires one task_id.");
-    result = await reply(
-      positionals[0],
-      values.prompt ?? fs.readFileSync(0, "utf8"),
-      (values.as ?? "host") as Author,
-      values.file,
-      {
-        scope: values.scope,
-        scopeOnViolation: values["scope-on-violation"] as ScopeOnViolation | undefined,
-        check: values.check,
-        model: values.model,
-      },
-    );
+    const parsed = parseCommandInput(ReplyInputSchema, {
+      taskId: positionals.length === 1 ? positionals[0] : "",
+      prompt: values.prompt ?? fs.readFileSync(0, "utf8"),
+      author: values.as ?? "host",
+      files: values.file,
+      scope: values.scope,
+      scopeOnViolation: values["scope-on-violation"],
+      check: values.check,
+      model: values.model,
+    });
+    result = await reply(parsed.taskId, parsed.prompt, parsed.author ?? "host", parsed.files, {
+      scope: parsed.scope,
+      scopeOnViolation: parsed.scopeOnViolation,
+      check: parsed.check,
+      model: parsed.model,
+    });
     if ((result as { status: string }).status !== "running") process.exitCode = 1;
   } else if (command === "wait") {
     const { values, positionals } = parseArgs({
@@ -163,23 +179,24 @@ async function main(): Promise<void> {
       allowPositionals: true,
       options: COMMANDS.wait.options,
     });
-    if (values["until-done"] && values.for !== undefined)
-      throw new Error("--until-done and --for cannot be used together.");
-    result = await wait(
-      positionals,
-      values["until-done"] ? Infinity : values.for === undefined ? 50 : Number(values.for),
-    );
+    const parsed = parseCommandInput(WaitInputSchema, {
+      taskIds: positionals,
+      untilDone: values["until-done"],
+      forSeconds: values.for === undefined ? undefined : Number(values.for),
+    });
+    result = await wait(parsed.taskIds, parsed.untilDone ? Infinity : (parsed.forSeconds ?? 50));
   } else if (command === "result") {
     const { values, positionals } = parseArgs({
       args,
       allowPositionals: true,
       options: COMMANDS.result.options,
     });
-    if (positionals.length !== 1) throw new Error("result requires one task_id.");
+    const parsed = parseCommandInput(ResultInputSchema, {
+      taskId: positionals.length === 1 ? positionals[0] : "",
+      turn: values.turn === undefined ? undefined : Number(values.turn),
+    });
     // Plain text, like tail: the point is to read the answer without JSON escaping or the full transcript.
-    process.stdout.write(
-      `${turnResult(positionals[0], values.turn === undefined ? undefined : Number(values.turn)).final_message}\n`,
-    );
+    process.stdout.write(`${turnResult(parsed.taskId, parsed.turn).final_message}\n`);
     return;
   } else if (command === "diff") {
     const { values, positionals } = parseArgs({
@@ -187,9 +204,12 @@ async function main(): Promise<void> {
       allowPositionals: true,
       options: COMMANDS.diff.options,
     });
-    if (positionals.length !== 1) throw new Error("diff requires one task_id.");
+    const parsed = parseCommandInput(DiffInputSchema, {
+      taskId: positionals.length === 1 ? positionals[0] : "",
+      stat: values.stat,
+    });
     // Plain text, like result: a patch is read, not parsed.
-    process.stdout.write(diff(positionals[0], { stat: values.stat }));
+    process.stdout.write(diff(parsed.taskId, { stat: parsed.stat }));
     return;
   } else if (command === "tail") {
     const { values, positionals } = parseArgs({
@@ -197,10 +217,14 @@ async function main(): Promise<void> {
       allowPositionals: true,
       options: COMMANDS.tail.options,
     });
-    if (positionals.length !== 1) throw new Error("tail requires one task_id.");
+    const parsed = parseCommandInput(TailInputSchema, {
+      taskId: positionals.length === 1 ? positionals[0] : "",
+      follow: values.follow,
+      raw: values.raw,
+    });
     await (
       await import("#src/core/tail")
-    ).tail(positionals[0], { follow: values.follow, raw: values.raw });
+    ).tail(parsed.taskId, { follow: parsed.follow, raw: parsed.raw });
     return;
   } else if (command === "ls") {
     const { values, positionals } = parseArgs({
@@ -209,7 +233,8 @@ async function main(): Promise<void> {
       options: COMMANDS.ls.options,
     });
     if (positionals.length) throw new Error("ls takes no positional arguments.");
-    result = { tasks: ls(values.all) };
+    const parsed = parseCommandInput(LsInputSchema, { all: values.all });
+    result = { tasks: ls(parsed.all) };
   } else if (command === "stats") {
     const { values, positionals } = parseArgs({
       args,
@@ -217,33 +242,47 @@ async function main(): Promise<void> {
       options: COMMANDS.stats.options,
     });
     if (positionals.length) throw new Error("stats takes no positional arguments.");
+    const parsed = parseCommandInput(StatsInputSchema, {
+      target: values.target,
+      since: values.since,
+      all: values.all,
+    });
     const { stats } = await import("#src/core/metrics");
-    result = stats(values, values.all ? undefined : taskCwdFilter());
+    result = stats(parsed, parsed.all ? undefined : taskCwdFilter());
   } else if (command === "prune") {
     const { values, positionals } = parseArgs({
       args,
       allowPositionals: true,
       options: COMMANDS.prune.options,
     });
-    if (positionals.length || values.older === undefined)
-      throw new Error("prune requires --older days.");
-    result = { deleted: prune(Number(values.older)) };
+    const parsed = parseCommandInput(PruneInputSchema, {
+      older: values.older === undefined ? undefined : Number(values.older),
+      positionals,
+    });
+    if (parsed.older === undefined) throw new Error("prune requires --older days.");
+    result = { deleted: prune(parsed.older) };
   } else if (command === "apply") {
     const { values, positionals } = parseArgs({
       args,
       allowPositionals: true,
       options: COMMANDS.apply.options,
     });
-    if (positionals.length !== 1) throw new Error("apply requires one task_id.");
-    const messageFile = values["message-file"];
-    if (values.message !== undefined && messageFile !== undefined)
-      throw new Error("--message and --message-file cannot be used together.");
+    const parsed = parseCommandInput(ApplyInputSchema, {
+      taskId: positionals.length === 1 ? positionals[0] : "",
+      remove: values.remove,
+      message: values.message,
+      messageFile: values["message-file"],
+    });
     const message =
-      messageFile === undefined ? values.message : fs.readFileSync(messageFile, "utf8");
-    result = apply(positionals[0], { remove: values.remove, message });
+      parsed.messageFile === undefined
+        ? parsed.message
+        : fs.readFileSync(parsed.messageFile, "utf8");
+    result = apply(parsed.taskId, { remove: parsed.remove, message });
   } else if (command === "cancel") {
-    if (args.length !== 1) throw new Error("cancel requires one task_id.");
-    result = await cancel(args[0]);
+    const parsed = parseCommandInput(CancelInputSchema, {
+      taskId: args.length === 1 ? args[0] : "",
+    });
+    result = await cancel(parsed.taskId);
   } else if (command === "worktree") {
     const [action, ...rest] = args;
     if (action === "add") {
@@ -253,14 +292,16 @@ async function main(): Promise<void> {
         options: COMMANDS.worktree.subcommands.add.options,
       });
       if (positionals.length) throw new Error("worktree add takes no positional arguments.");
-      result = addWorktree(process.cwd(), {
+      const parsed = parseCommandInput(WorktreeAddInputSchema, {
         name: values.name,
         branch: values.branch,
         base: values.base,
       });
+      result = addWorktree(process.cwd(), parsed);
     } else if (action === "ls") {
       const { positionals } = parseArgs({ args: rest, allowPositionals: true, options: {} });
       if (positionals.length) throw new Error("worktree ls takes no positional arguments.");
+      parseCommandInput(WorktreeLsInputSchema, {});
       result = { worktrees: listWorktrees(process.cwd()) };
     } else if (action === "rm") {
       const { values, positionals } = parseArgs({
@@ -268,8 +309,11 @@ async function main(): Promise<void> {
         allowPositionals: true,
         options: COMMANDS.worktree.subcommands.rm.options,
       });
-      if (positionals.length !== 1) throw new Error("worktree rm requires one name or path.");
-      result = removeWorktree(process.cwd(), positionals[0]!, { force: values.force });
+      const parsed = parseCommandInput(WorktreeRmInputSchema, {
+        name: positionals.length === 1 ? positionals[0] : "",
+        force: values.force,
+      });
+      result = removeWorktree(process.cwd(), parsed.name, { force: parsed.force });
     } else {
       throw new Error("Usage: baton worktree add|ls|rm");
     }
@@ -281,10 +325,13 @@ async function main(): Promise<void> {
       allowPositionals: true,
       options: COMMANDS.rules.options,
     });
-    if (positionals.length) throw new Error("rules init takes no positional arguments.");
-    if (values.source && values.template)
-      throw new Error("--source and --template cannot be used together.");
-    const install = installChoice(values.install, "--install");
+    const parsed = parseCommandInput(RulesInitInputSchema, {
+      install: values.install,
+      source: values.source,
+      template: values.template,
+      positionals,
+    });
+    const install = parsed.install;
     const known = mappedAgents();
     const requested = (values.targets ?? [])
       .flatMap((item) => item.split(","))
@@ -307,10 +354,10 @@ async function main(): Promise<void> {
       install,
       dryRun,
       yes: values.yes,
-      source: values.template
+      source: parsed.template
         ? { kind: "template" }
-        : values.source
-          ? { kind: "import", target: values.source }
+        : parsed.source
+          ? { kind: "import", target: parsed.source }
           : undefined,
       prompt: ui && !dryRun ? ui.rulesPrompter() : undefined,
     });
@@ -328,22 +375,32 @@ async function main(): Promise<void> {
       // Each command parses with its own table (update/uninstall reject install-only flags); typed as install's superset.
       options: COMMANDS[command].options as typeof COMMANDS.install.options,
     });
-    if (positionals.length) throw new Error(`${command} takes no positional arguments.`);
-    const rulesyncChoice = installChoice(values.rulesync, "--rulesync");
-    const via = viaChoice(values.via);
-    const action = command as Action;
+    const parsed = parseCommandInput(InstallInputSchema, {
+      action: command,
+      only: values.only,
+      force: values.force,
+      dryRun: values["dry-run"],
+      skipGlobal: values["skip-global"],
+      via: values.via,
+      rulesyncDir: values["rulesync-dir"],
+      syncCommand: values["sync-command"],
+      rulesync: values.rulesync,
+      positionals,
+    });
+    const rulesyncChoice = parsed.rulesync;
+    const action = parsed.action;
     const pretty = Boolean(process.stdin.isTTY);
-    const dryRun = Boolean(values["dry-run"]);
+    const dryRun = Boolean(parsed.dryRun);
     const ui = pretty ? await import("#src/install/install-ui") : null;
     if (ui) ui.beginAction(action);
     let cancelled = false;
-    let channel = via;
-    let rulesyncDir = values["rulesync-dir"];
-    let syncCommand = values["sync-command"];
+    let channel = parsed.via;
+    let rulesyncDir = parsed.rulesyncDir;
+    let syncCommand = parsed.syncCommand;
     const decision = channelPrompt({
-      via,
+      via: parsed.via,
       hasRecord: hasInstallRecord(),
-      interactive: action === "install" && !values.only?.length && pretty,
+      interactive: action === "install" && !parsed.only?.length && pretty,
       rulesyncOnPath: Boolean(which(["rulesync"])),
       aiglobal: findAiglobal(),
     });
@@ -362,14 +419,14 @@ async function main(): Promise<void> {
     }
     if (cancelled) return;
     const interactive =
-      action === "install" && channel !== "rulesync" && !values.only?.length && pretty;
+      action === "install" && channel !== "rulesync" && !parsed.only?.length && pretty;
     const spin = ui && !dryRun ? ui.createSpinner() : null;
     let spinning = false;
     const ran = await runInstall({
       action,
-      only: values.only,
-      force: values.force,
-      skipGlobal: values["skip-global"],
+      only: parsed.only,
+      force: parsed.force,
+      skipGlobal: parsed.skipGlobal,
       channel,
       rulesyncDir,
       syncCommand,

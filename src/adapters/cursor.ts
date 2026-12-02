@@ -1,5 +1,5 @@
 import { redact } from "#src/shared/redact";
-import type { Adapter, BatonEvent, Effort, EventData, ToolKind, TurnUsage } from "#src/types";
+import type { Adapter, BatonEvent, EventData, ToolKind, TurnUsage } from "#src/types";
 
 import { authHit, shellIntent, usageEvent, which } from "./common.ts";
 
@@ -38,63 +38,60 @@ function parse(line: string): any {
   }
 }
 
-/**
- * Build the Cursor `--model` value.
- * Verified 2026-11-23 (cursor-agent 2026.11.22): any `<id>[effort=…]` form is rejected ("Cannot use this model");
- * the tier lives in the model id itself (e.g. gpt-5.3-codex-high), so `--effort` cannot be mapped.
- */
-export function resolveCursorModelArg(
-  model: string | null | undefined,
-  effort: Effort | null | undefined,
-): string | null {
-  if (effort)
-    throw new Error(
-      "cursor does not support --effort; pick a model id that embeds the tier (see `cursor-agent --list-models`), e.g. --model gpt-5.3-codex-high.",
-    );
-  const id = typeof model === "string" ? model.trim() : "";
-  return id || null;
+function modelFrom(line: string): string | null {
+  const obj = parse(line);
+  return obj?.type === "system" &&
+    obj.subtype === "init" &&
+    typeof obj.model === "string" &&
+    obj.model.trim()
+    ? obj.model.trim()
+    : null;
 }
 
 export const cursor: Adapter = {
   id: "cursor",
-  usage: normalizeUsage,
-  readonlyEnforcement: "agent-enforced",
-  // Verified 2026-11-21: AGENTS.md, CLAUDE.md, .cursor/rules/*.mdc, .cursorrules. --approve-mcps defaults false.
-  rules: {
-    files: ["AGENTS.md", "CLAUDE.md", ".cursor/rules", ".cursorrules"],
-    rulesyncTarget: "cursor",
-    gates: {
-      mcp: "Project MCP servers need --approve-mcps; Baton only passes --trust, so project MCP may not load.",
+  capabilities: {
+    model: { support: "supported", resolve: (value) => value.trim() },
+    // Verified 2026-11-23 (cursor-agent 2026.11.22): any `<id>[effort=…]` form is rejected ("Cannot use this model");
+    // the tier lives in the model id itself (e.g. gpt-5.3-codex-high), so `--effort` cannot be mapped.
+    effort: {
+      support: "unsupported",
+      reason: "the tier is embedded in the model id",
+      hint: "pick a model id that embeds the tier (see `cursor-agent --list-models`), e.g. --model gpt-5.3-codex-high",
+    },
+    readonly: { support: "supported", resolve: () => "agent-enforced" },
+    usage: { support: "supported", cumulative: false, normalize: normalizeUsage },
+    modelDiscovery: { support: "supported", source: "stream", read: modelFrom },
+    // Verified 2026-11-21: AGENTS.md, CLAUDE.md, .cursor/rules/*.mdc, .cursorrules. --approve-mcps defaults false.
+    rules: {
+      support: "supported",
+      files: ["AGENTS.md", "CLAUDE.md", ".cursor/rules", ".cursorrules"],
+      rulesyncTarget: "cursor",
+      importSource: { label: ".cursor/rules", files: [".cursor/rules", ".cursorrules"] },
+      gates: {
+        mcp: "Project MCP servers need --approve-mcps; Baton only passes --trust, so project MCP may not load.",
+      },
     },
   },
   resolve(env) {
     // The cursor-agent name does not collide with the IDE's `cursor` and is matched before any other `agent` on PATH.
     return which(["cursor-agent", "agent"], env);
   },
-  build({ bin, cwd, prompt, sessionId, reasoningEffort, model, mode }) {
+  build({ bin, cwd, prompt, sessionId, model, mode }) {
     const args = ["--print"];
     if (mode === "readonly") args.push("--mode", "ask");
     else args.push("--force");
     args.push("--trust", "--output-format", "stream-json", "--workspace", cwd);
-    const modelArg = resolveCursorModelArg(model, reasoningEffort);
+    const modelArg = model?.trim() || undefined;
     if (modelArg) args.push("--model", modelArg);
     if (sessionId) args.push("--resume", sessionId);
     // Prompt on stdin, not argv (see claude.ts).
-    return { command: bin, args, stdin: prompt, modelArg: modelArg ?? undefined };
+    return { command: bin, args, stdin: prompt, ...(modelArg ? { modelArg } : {}) };
   },
   sessionIdFrom(line) {
     const obj = parse(line);
     return obj?.type === "system" && obj.subtype === "init" && typeof obj.session_id === "string"
       ? obj.session_id
-      : null;
-  },
-  modelFrom(line) {
-    const obj = parse(line);
-    return obj?.type === "system" &&
-      obj.subtype === "init" &&
-      typeof obj.model === "string" &&
-      obj.model.trim()
-      ? obj.model.trim()
       : null;
   },
   parseLine(line) {

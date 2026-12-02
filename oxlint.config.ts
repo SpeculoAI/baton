@@ -14,6 +14,7 @@ const NO_PARENT_RELATIVE_PATTERN = {
 };
 
 export default defineConfig({
+  jsPlugins: ["./scripts/oxlint-baton-plugin.ts"],
   options: {
     typeAware: true,
   },
@@ -58,7 +59,7 @@ export default defineConfig({
   },
   overrides: [
     {
-      files: ["*.config.ts"],
+      files: ["*.config.ts", "scripts/oxlint-baton-plugin.ts"],
       rules: {
         "import/no-default-export": "off",
       },
@@ -197,23 +198,10 @@ export default defineConfig({
         "typescript/no-explicit-any": "off",
       },
     },
-    // Temporary exception E2 (CONSTRAINTS.md, expires 2026-12-31): legacy direct import of resolveCursorModelArg.
     {
-      files: ["src/core/tasks.ts"],
+      files: ["src/core/**/*.ts", "src/cli.ts", "src/mcp.ts"],
       rules: {
-        "no-restricted-imports": [
-          "error",
-          {
-            paths: CONCRETE_ADAPTERS.filter((name) => name !== "#src/adapters/cursor").map(
-              (name) => ({
-                name,
-                message:
-                  "Import adapters via #src/adapters/index or #src/adapters/common, not concrete adapter modules.",
-              }),
-            ),
-            patterns: [NO_PARENT_RELATIVE_PATTERN],
-          },
-        ],
+        "baton/no-per-target-branch": "error",
       },
     },
   ],
