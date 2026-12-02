@@ -320,7 +320,7 @@ baton agents
 {"agents":[{"id":"codex","installed":true,"bin":"/opt/homebrew/bin/codex","version":"codex-cli 0.167.0"},{"id":"claude","installed":true,"bin":"/Users/user/.local/bin/claude","version":"2.1.323 (Claude Code)"},{"id":"cursor","installed":true,"bin":"/Users/user/.local/bin/cursor-agent","version":"2026.11.11-043ef28"},{"id":"agy","installed":true,"bin":"/Users/user/.local/bin/agy","version":"1.5.6"}]}
 ```
 
-只有 `installed: true` 的 Agent 才可以作为派工目标。
+只有 `installed: true` 的 Agent 才可以作为派工目标。每条记录都带 `capabilities`：`model`、`effort`、`usage` 是布尔值，`readonly` 为 `os-sandbox`、`agent-enforced`、`degraded` 或 `unsupported`。`list_agents` 返回同一份列表。已注册目标是 `codex`、`claude`、`cursor`、`agy`、`kimi`（上面的 JSON 是节选）。
 
 ---
 
@@ -368,8 +368,8 @@ baton report [id] [--title <t>] [--body <text>] [--label <name>]... [--submit]  
 baton mcp                             # 启动 MCP 服务（stdio）
 ```
 
-- `--effort` 映射到各家原生参数：Codex `-c model_reasoning_effort=...`；Claude/Agy `--effort`（`ultra` 映射为 `max`）。Cursor 没有独立的 effort 参数（`cursor-agent` 拒绝 `<id>[effort=...]`），`--target cursor --effort` 会在 `start` 时直接报错；请改选名称自带档位的模型（`cursor-agent --list-models`，如 `gpt-5.3-codex-high`）。
-- `--model <id>`（Cursor、Codex 与 Claude；Agy 会报错）：按任务指定模型，写入 meta，`reply` 延续。Codex 在 `exec` 和 `exec resume` 上都传 `-m <id>`（可与 `--effort` 同用）。Claude 每一轮都传 `--model <id>`，因为只带 `--resume` 会回落到默认模型；`sonnet` / `opus` 等别名原样传入，可与 `--effort` 同用。Cursor 原样传 `--model <id>`；与 `--effort` 同时使用会报错。`status` 含 `model`（请求）与 `model_argv`（传给 CLI 的参数）；这不是 provider 确认的“实际模型”。
+- `--effort` 映射到各家原生参数：Codex `-c model_reasoning_effort=...`；Claude/Agy `--effort`（`ultra` 映射为 `max`）。Cursor 没有独立的 effort 参数（`cursor-agent` 拒绝 `<id>[effort=...]`），`--target cursor --effort` 会在 `start` 时直接报错；请改选名称自带档位的模型（`cursor-agent --list-models`，如 `gpt-5.3-codex-high`）。Kimi 同样在 `start` 时拒绝 `--effort`，不会忽略。
+- `--model <id>`（Cursor、Codex、Claude、Agy 与 Kimi）：按任务指定模型，写入 meta，`reply` 延续。Codex 在 `exec` 和 `exec resume` 上都传 `-m <id>`（可与 `--effort` 同用）。Claude 每一轮都传 `--model <id>`，因为只带 `--resume` 会回落到默认模型；`sonnet` / `opus` 等别名原样传入，可与 `--effort` 同用。Agy 在新会话和 resume 上都接受 `--model`，也可与 `--effort` 同用。Cursor 原样传 `--model <id>`；与 `--effort` 同时使用会报错。Kimi 传 `-m <id>`；与 `--effort` 同时使用会报错。`status` 含 `model`（请求）与 `model_argv`（传给 CLI 的参数）；这不是 provider 确认的“实际模型”。
 - `--idle-timeout` 默认 600：连续这么久没有任何输出字节才停掉。`--max-duration` 默认不限。两者都按单轮计时，`reply` 开新一轮时重新计时。
 - **`--mode readonly|write`（默认 `write`）：** 映射到各家只读参数（Codex `--sandbox read-only`、Claude `--permission-mode plan`、Cursor `--mode ask`、Agy `--mode plan`）。写入 meta，`reply` 延续。Baton 在每轮开始时（`start` 和 `reply`）重新获取 Git 基线。若相对该基线存在净变更，`success` 会变为 `readonly_violation`，变更路径会记录在 `readonly_violations` 中。只读任务无法使用 `--isolate`，因此本轮执行期间宿主在同一工作树中的改动也会计入。无映射的目标默认拒绝，需显式 `--allow-weak`。**兼容性：** 新增终态 `readonly_violation`。
   - **macOS + Codex 只读：** Codex 自带的 Seatbelt 沙箱禁止写 `/tmp`，Apple 的 `/usr/bin/git` shim 会打印 `couldn't create cache file '/tmp/xcrun_db-…' (errno=Operation not permitted)`，且每次调用多花约 2 秒重新解析工具链。git 命令本身仍以 0 退出、输出正确。Baton 改不了 Codex 的沙箱规则；想去掉这些噪音，就让 worker 的 PATH 先找到真实的 git（Homebrew 的 `/opt/homebrew/bin/git`，或 `xcrun -f git` 所在目录）。
@@ -513,7 +513,7 @@ baton reply <id> --as human --prompt "选 A"
 - 可重复传入 `--scope <glob>`，替换允许修改的路径，并将新范围加入下一轮提示词。Baton 在该轮开始前从任务的 Git 工作区重新取得范围基线。基线中已有的改动不计入新范围的越界检查。
 - 传入 `--scope-on-violation warn|fail` 可更改越界策略。只改策略时，任务必须已有范围，原基线继续使用。替换范围时若省略策略，则沿用原策略，未设置过时默认为 `warn`。
 - 传入 `--check "<cmd>"` 可替换验收命令。空字符串或纯空白会清除它。范围、策略和验收命令的更新从下一轮起持续生效。
-- 传入 `--model <id>` 可为后续轮次切换模型（`cursor`、`codex`、`claude`、`kimi`）；传空字符串或纯空白清除覆盖，回到 CLI 默认配置。
+- 传入 `--model <id>` 可为后续轮次切换模型（`cursor`、`codex`、`claude`、`agy`、`kimi`）；传空字符串或纯空白清除覆盖，回到 CLI 默认配置。
 - 每一轮的作者、输入、实际生效 `model` / `model_source` 和结果都记在 `turns/<n>.json`，事后可回看。
 
 遇到 `quota_exceeded` 或 supervisor 意外退出，等额度重置或运行环境恢复后，有会话的任务可运行 `baton reply <id> --prompt "继续"`。Baton 会在原会话继续，`--isolate` 任务也会复用原 worktree。任务成功后，照常用 `baton apply <id>` 收回隔离任务的改动。旧版 Baton 已记录为 `failed` 的任务缺少此流程所需的失败原因标记。
@@ -524,7 +524,7 @@ MCP 是同一套逻辑的薄壳，进程里不存任何任务状态，重启 MCP
 
 | 工具 | 对应命令 |
 |---|---|
-| `list_agents` | `agents` |
+| `list_agents` | `agents`（每条记录含 `capabilities`） |
 | `delegate_task` | `start`（参数 `target_agent`、`prompt`、`files`、`reasoning_effort`、`model`、`idle_timeout_seconds`、`max_duration_seconds`、`cwd`、`scope`、`scope_on_violation`、`mode`、`allow_weak`、`isolate`、`allow_dirty`、`rules`、`check`） |
 | `task_status` | `status` |
 | `task_wait` | `wait`（参数 `task_ids`、`wait_seconds`，默认 50，上限 55；等待期间每 15 秒发一次进度通知） |
@@ -582,7 +582,7 @@ MCP 是同一套逻辑的薄壳，进程里不存任何任务状态，重启 MCP
 | **Claude Code** | `claude -p --output-format stream-json --verbose --permission-mode acceptEdits --permission-prompts none` | 追加 `--resume <session_id>` | readonly → `--permission-mode plan`；`stream-json` 在 `-p` 下必须配 `--verbose`；hook 事件不进事件流 |
 | **Cursor** | `cursor-agent --print --force --trust --output-format stream-json --workspace <cwd>` | 追加 `--resume <session_id>` | readonly → `--mode ask`（去掉 `--force`，保留 `--trust`）；优先找 `cursor-agent`，再找 `agent`，不调用 IDE 的 `cursor` |
 | **Antigravity (agy)** | `agy --print= --mode accept-edits --input-format stream-json --output-format stream-json`（提示词走 stdin） | 追加 `--conversation <id>` | readonly → `--mode plan`；回复是逐字增量，完整文本取自最终 `result` |
-| **Kimi Code (kimi)** | `kimi -p <prompt> --output-format stream-json [-m <model>]`（提示词走 argv：`kimi -p` 不能从 stdin 读） | 追加 `-S <session_id>`（每轮都会再传 `-m`） | 没有只读映射：`-p` 固定按 auto 权限运行且不接受 `--plan`，所以 `--mode readonly` 必须加 `--allow-weak`，只靠事后的 `readonly_violation` 检查；`--effort` 会被忽略并留下 warning；会话 id 只在最后一行给出，turn 中途被取消或超时就拿不到，之后的 `reply` 会开一个新的 kimi 会话；服务端出错时只有 `Prompt turn ended with reason: failed` 和 kimi 打印的 `See log:` 路径；提示词作为参数传入，本机其他用户能在进程列表（`ps`）里看到；Linux 上超过 128 KiB（`MAX_ARG_STRLEN`）的提示词会以 `E2BIG` 启动失败 |
+| **Kimi Code (kimi)** | `kimi -p <prompt> --output-format stream-json [-m <model>]`（提示词走 argv：`kimi -p` 不能从 stdin 读） | 追加 `-S <session_id>`（每轮都会再传 `-m`） | 没有只读映射：`-p` 固定按 auto 权限运行且不接受 `--plan`，所以 `--mode readonly` 必须加 `--allow-weak`，只靠事后的 `readonly_violation` 检查；`--effort` 在 `start` 时被拒绝，不会忽略；会话 id 只在最后一行给出，turn 中途被取消或超时就拿不到，之后的 `reply` 会开一个新的 kimi 会话；服务端出错时只有 `Prompt turn ended with reason: failed` 和 kimi 打印的 `See log:` 路径；提示词作为参数传入，本机其他用户能在进程列表（`ps`）里看到；Linux 上超过 128 KiB（`MAX_ARG_STRLEN`）的提示词会以 `E2BIG` 启动失败 |
 
 解析器认不出的输出行一律记为 `raw` 事件，不会丢。各家的真实输出样本在 `test/fixtures/`。
 

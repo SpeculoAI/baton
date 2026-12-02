@@ -32,10 +32,11 @@ scripts/                    # 跨平台 TS 维护与门禁脚本（无 .sh）
 ## 3. 架构红线（面向后续演进）
 
 1. **多 CLI 能力单一真源**：
-   - 新增指令、参数或能力时，必须在 `Adapter` 契约中对所有注册 CLI 显式表态（提供实现或明确不支持及原因）。
-   - 禁止在 `src/adapters/` 之外通过 `target === "codex" | "claude" | ...` 硬编码分支，禁止直接 import 具体 `src/adapters/<cli>.ts`（统一走 `#src/adapters/index` 或 `#src/adapters/common`）。
+   - `Adapter.capabilities`（`AdapterCapabilities`）对每个已注册 CLI 必填。`model`、`effort`、`readonly`、`usage`、`modelDiscovery`、`rules` 必须显式表态（`supported`、`degraded` 或 `unsupported`）。
+   - 禁止在 `src/core/`、`src/cli.ts`、`src/mcp.ts` 用 `ADAPTER_IDS` 中的目标字面量做 `===` / `!==` / `==` / `!=` 或 `switch` 分支。Oxlint 规则 `baton/no-per-target-branch`（`scripts/oxlint-baton-plugin.ts`，禁用集合来自 `ADAPTER_IDS`）只在这三处报错。禁止直接 import 具体 `src/adapters/<cli>.ts`（统一走 `#src/adapters/index` 或 `#src/adapters/common`）。
 2. **输入与持久化边界统一用 Zod**：
-   - 新增或改造 CLI 入参、MCP tool 入参、配置文件（`.baton.json`、`installed.json`）与持久化 JSON（`meta.json`、`turns/*.json`），统一使用 `zod` Schema 校验并由 `z.infer` 推导类型。
+   - CLI 与 MCP 的命令入参走 `src/core/command-schemas.ts`：共享字段 schema 加上各命令 schema，经 `parseCommandInput` 得到单行错误（不抛原始 Zod JSON）。
+   - 配置文件（`.baton.json`、`installed.json`）与持久化 JSON（`meta.json`、`turns/*.json`）同样用 `zod` 校验，并由 `z.infer` 推导类型。
    - 禁止在边界处裸写 `JSON.parse(...) as T` 或对 `parseArgs` 结果裸做 `as` 强转；上游 CLI 流式输出解析（`parseLine`）因上游格式易变，使用 `unknown` 与类型守卫。
 3. **跨平台与无幽灵依赖**：
    - 脚本全部使用跨平台 TypeScript（`node scripts/*.ts`），禁止新增 `.sh` 依赖；CLI 入口与脚本禁止 `process.exit()`，统一设置 `process.exitCode`。
@@ -49,3 +50,7 @@ scripts/                    # 跨平台 TS 维护与门禁脚本（无 .sh）
   - 任务交付前：`npm run check:task`（≤ 90 秒）
   - CI 合并前：`npm run check:full`
 - **不绕过检查**：严禁为过检添加压制注释、跳过测试、弱化断言或改弱 `CONSTRAINTS.md`。确需新增例外或改依赖，先停下来说明原因并征得用户同意。
+
+## 5. Spec 收尾
+
+Spec 完成后、最终 PR 合并前，删除进行中的 `SPEC-*.md` 和 `tasks/*`。git 历史会保留它们。

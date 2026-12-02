@@ -50,7 +50,7 @@ While `running`, `liveness` is `active` (output within 60s), `quiet` (alive but 
 
 ## Workers and hosts
 
-Delegation targets: `codex`, `claude`, `cursor`, `agy`. Gemini CLI works as a host (extension install) but is not a delegation target yet.
+Delegation targets: `codex`, `claude`, `cursor`, `agy`, `kimi`. Gemini CLI works as a host (extension install) but is not a delegation target yet. `baton agents` and `list_agents` include each target's `capabilities`.
 
 Each adapter maps Baton options onto the CLI's native flags (effort, read-only mode, stream format, resume). Unrecognized stream lines are kept as `raw` events, never dropped. Samples live in `test/fixtures/`.
 

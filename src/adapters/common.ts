@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type { Adapter, EventData, ShellIntent, TurnUsage } from "#src/types";
+import type { EventData, ShellIntent, TurnUsage } from "#src/types";
 
 const VERIFY_COMMAND =
   /^(?:npm|pnpm|yarn|npx|node[ \t]+--test|vitest|jest|tsc|eslint|prettier|pytest|go[ \t]+test|cargo|make)(?=\s|$)/;
@@ -33,7 +33,7 @@ export function shellIntent(command: string): ShellIntent | undefined {
 
 export function usageEvent(
   value: unknown,
-  normalize: NonNullable<Adapter["usage"]>,
+  normalize: (raw: TurnUsage["raw"]) => Omit<TurnUsage, "raw"> | undefined,
 ): Extract<EventData, { type: "usage" }> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw: TurnUsage["raw"] = Object.fromEntries(
@@ -110,4 +110,30 @@ export function assertArgvSafe(
     throw new Error(
       `The command line is ${length} characters; Windows allows at most ${WIN_CMDLINE_MAX}.`,
     );
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Top-level quoted TOML string. Ignores comments and stops at the first `[section]`. */
+export function readTopLevelTomlString(filePath: string, key: string): string | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+  const pattern = new RegExp(
+    `^${escapeRegExp(key)}\\s*=\\s*(?:"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"|'([^']*)')`,
+  );
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line.startsWith("[")) break;
+    const match = pattern.exec(line);
+    const value = (match?.[1] ?? match?.[2])?.trim();
+    if (value) return value;
+  }
+  return null;
 }

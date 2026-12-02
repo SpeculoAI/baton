@@ -4,6 +4,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
+import { targetsSupporting } from "#src/adapters/index";
+import {
+  AuthorSchema,
+  EffortSchema,
+  FilesSchema,
+  RulesModeSchema,
+  ScopeOnViolationSchema,
+  TargetSchema,
+  TaskModeSchema,
+} from "#src/core/command-schemas";
 import {
   agents,
   apply,
@@ -18,17 +28,19 @@ import {
 } from "#src/core/tasks";
 import { redact } from "#src/shared/redact";
 
-import type { Author, Effort, RulesMode, ScopeOnViolation, TaskMode } from "./types.ts";
-
 const MAX_WAIT_SECONDS = 55;
 const PROGRESS_MS = 15_000;
 const DEFAULT_PACKAGE_JSON = new URL("../package.json", import.meta.url);
-const FILES_SCHEMA = z
-  .array(z.string())
-  .optional()
-  .describe(
-    "Files to focus on. Use path:N or path:N-M to inline excerpts. Sensitive files are rejected for excerpts.",
-  );
+function listed(ids: readonly string[]): string {
+  if (ids.length < 2) return ids.join("");
+  return `${ids.slice(0, -1).join(", ")} or ${ids[ids.length - 1]}`;
+}
+
+const modelTargets = listed(targetsSupporting("model"));
+const effortTargets = listed(targetsSupporting("effort"));
+const FILES_SCHEMA = FilesSchema.describe(
+  "Files to focus on. Use path:N or path:N-M to inline excerpts. Sensitive files are rejected for excerpts.",
+);
 
 function readPackageVersion(packageJsonPath: string | URL): string | undefined {
   try {
@@ -85,16 +97,14 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
       description:
         "Delegate a bounded task to another local AI CLI. Returns task_id immediately (status=running); the task runs in a separate process and survives exit of this MCP process or the host session. Then use task_wait for a bounded wait.",
       inputSchema: {
-        target_agent: z.enum(["codex", "claude", "cursor", "agy", "kimi"]),
+        target_agent: TargetSchema,
         prompt: z.string(),
         files: FILES_SCHEMA,
-        reasoning_effort: z.enum(["low", "medium", "high", "ultra"]).optional(),
+        reasoning_effort: EffortSchema.optional().describe(`Reasoning effort (${effortTargets}).`),
         model: z
           .string()
           .optional()
-          .describe(
-            "Per-task model (cursor, codex, claude and kimi; stored in meta and carried over by reply).",
-          ),
+          .describe(`Per-task model (${modelTargets}; stored in meta and carried over by reply).`),
         idle_timeout_seconds: z
           .number()
           .optional()
@@ -110,14 +120,12 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
           .describe(
             "Path globs allowed to change (repeatable); checked against the net changes after the task ends.",
           ),
-        scope_on_violation: z
-          .enum(["warn", "fail"])
-          .optional()
-          .describe("Out-of-scope policy; default warn."),
-        mode: z
-          .enum(["readonly", "write"])
-          .optional()
-          .describe("Permission mode; default write. readonly maps to each CLI's read-only flags."),
+        scope_on_violation: ScopeOnViolationSchema.optional().describe(
+          "Out-of-scope policy; default warn.",
+        ),
+        mode: TaskModeSchema.optional().describe(
+          "Permission mode; default write. readonly maps to each CLI's read-only flags.",
+        ),
         allow_weak: z
           .boolean()
           .optional()
@@ -132,12 +140,9 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
           .boolean()
           .optional()
           .describe("Allow in-place write on a dirty working tree (default false)."),
-        rules: z
-          .enum(["check", "pointer", "off"])
-          .optional()
-          .describe(
-            "Project rules discovery; default check. pointer injects unread rule paths into the first-turn prompt.",
-          ),
+        rules: RulesModeSchema.optional().describe(
+          "Project rules discovery; default check. pointer injects unread rule paths into the first-turn prompt.",
+        ),
         check: z
           .string()
           .optional()
@@ -153,17 +158,17 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
           prompt: args.prompt,
           files: args.files,
           cwd: args.cwd,
-          reasoningEffort: args.reasoning_effort as Effort | undefined,
+          reasoningEffort: args.reasoning_effort,
           model: args.model,
           idleTimeout: args.idle_timeout_seconds,
           maxDuration: args.max_duration_seconds,
           scope: args.scope,
-          scopeOnViolation: args.scope_on_violation as ScopeOnViolation | undefined,
-          mode: args.mode as TaskMode | undefined,
+          scopeOnViolation: args.scope_on_violation,
+          mode: args.mode,
           allowWeak: args.allow_weak,
           isolate: args.isolate,
           allowDirty: args.allow_dirty,
-          rules: args.rules as RulesMode | undefined,
+          rules: args.rules,
           check: args.check,
         }),
       ),
@@ -256,16 +261,15 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
       inputSchema: {
         task_id: z.string(),
         prompt: z.string(),
-        as: z.enum(["host", "human"]).optional(),
+        as: AuthorSchema.optional(),
         files: FILES_SCHEMA,
         scope: z
           .array(z.string())
           .optional()
           .describe("Replace the allowed path globs and take a new scope baseline."),
-        scope_on_violation: z
-          .enum(["warn", "fail"])
-          .optional()
-          .describe("Change the out-of-scope policy for a new or existing scope."),
+        scope_on_violation: ScopeOnViolationSchema.optional().describe(
+          "Change the out-of-scope policy for a new or existing scope.",
+        ),
         check: z
           .string()
           .optional()
@@ -276,13 +280,13 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
           .string()
           .optional()
           .describe(
-            "Override the model for future turns (cursor, codex, claude or kimi). Pass an empty string to clear it.",
+            `Override the model for future turns (${modelTargets}). Pass an empty string to clear it.`,
           ),
       },
     },
     (args) =>
       call(() =>
-        reply(args.task_id, args.prompt, (args.as ?? "host") as Author, args.files, {
+        reply(args.task_id, args.prompt, args.as ?? "host", args.files, {
           scope: args.scope,
           scopeOnViolation: args.scope_on_violation,
           check: args.check,

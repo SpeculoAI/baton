@@ -1,5 +1,5 @@
 import { redact } from "#src/shared/redact";
-import type { Adapter, BatonEvent, EventData, ToolKind, TurnUsage } from "#src/types";
+import type { Adapter, BatonEvent, Effort, EventData, ToolKind, TurnUsage } from "#src/types";
 
 import { authHit, shellIntent, usageEvent, which } from "./common.ts";
 
@@ -28,6 +28,21 @@ function normalizeUsage(raw: TurnUsage["raw"]): Omit<TurnUsage, "raw"> | undefin
   return { input, cached_input, output };
 }
 
+function effortArg(effort: Effort): string {
+  return effort === "ultra" ? "max" : effort;
+}
+
+function modelFrom(line: string): string | null {
+  const obj = parse(line);
+  const candidate =
+    obj?.type === "system" && obj.subtype === "init"
+      ? obj.model
+      : obj?.type === "assistant"
+        ? obj.message?.model
+        : null;
+  return typeof candidate === "string" && candidate.trim() ? candidate.trim() : null;
+}
+
 function stamp(data: EventData): BatonEvent {
   return { ts: new Date().toISOString(), turn: 0, ...data };
 }
@@ -48,16 +63,23 @@ function contentText(content: unknown): string {
 
 export const claude: Adapter = {
   id: "claude",
-  usage: normalizeUsage,
-  readonlyEnforcement: "agent-enforced",
-  // Verified 2026-11-21/22: CLAUDE.md hierarchy; AGENTS.md only when none of those three exist.
-  // Baton uses -p, which loads project .mcp.json without an approval prompt (no mcp gate).
-  rules: {
-    files: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
-    conditional: [
-      { file: "AGENTS.md", unless: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"] },
-    ],
-    rulesyncTarget: "claudecode",
+  capabilities: {
+    model: { support: "supported", resolve: (value) => value.trim() },
+    effort: { support: "supported", resolve: effortArg },
+    readonly: { support: "supported", resolve: () => "agent-enforced" },
+    usage: { support: "supported", cumulative: false, normalize: normalizeUsage },
+    modelDiscovery: { support: "supported", source: "stream", read: modelFrom },
+    // Verified 2026-11-21/22: CLAUDE.md hierarchy; AGENTS.md only when none of those three exist.
+    // Baton uses -p, which loads project .mcp.json without an approval prompt (no mcp gate).
+    rules: {
+      support: "supported",
+      files: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
+      conditional: [
+        { file: "AGENTS.md", unless: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"] },
+      ],
+      rulesyncTarget: "claudecode",
+      importSource: { label: "CLAUDE.md", files: ["CLAUDE.md", ".claude/CLAUDE.md"] },
+    },
   },
   resolve(env) {
     return which(["claude"], env);
@@ -75,8 +97,7 @@ export const claude: Adapter = {
       "--permission-prompts",
       "none",
     ];
-    if (reasoningEffort)
-      args.push("--effort", reasoningEffort === "ultra" ? "max" : reasoningEffort);
+    if (reasoningEffort) args.push("--effort", effortArg(reasoningEffort));
     // Verified 2026-11-24 (Claude Code 2.1.332): --resume without --model falls back to the default model, so pass it every turn.
     const modelArg = model?.trim() || undefined;
     if (modelArg) args.push("--model", modelArg);
@@ -89,16 +110,6 @@ export const claude: Adapter = {
     return obj?.type === "system" && obj.subtype === "init" && typeof obj.session_id === "string"
       ? obj.session_id
       : null;
-  },
-  modelFrom(line) {
-    const obj = parse(line);
-    const candidate =
-      obj?.type === "system" && obj.subtype === "init"
-        ? obj.model
-        : obj?.type === "assistant"
-          ? obj.message?.model
-          : null;
-    return typeof candidate === "string" && candidate.trim() ? candidate.trim() : null;
   },
   parseLine(line) {
     const obj = parse(line);

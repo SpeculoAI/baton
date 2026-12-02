@@ -153,7 +153,22 @@ test("detectSources lists importable rule files at the repo root", (t) => {
   write(root, ".cursor/rules/x.mdc", "c");
   assert.deepEqual(
     detectSources(root).map((s) => s.target),
-    ["claudecode", "codexcli", "cursor"],
+    ["codexcli", "claudecode", "cursor", "antigravity-cli", "kimi-code"],
+  );
+});
+
+test("detectSources finds agy from GEMINI.md and kimi from .kimi-code/AGENTS.md", (t) => {
+  const agyRoot = repo(t).root;
+  write(agyRoot, "GEMINI.md", "g");
+  assert.deepEqual(
+    detectSources(agyRoot).map((s) => s.target),
+    ["antigravity-cli"],
+  );
+  const kimiRoot = repo(t).root;
+  write(kimiRoot, ".kimi-code/AGENTS.md", "k");
+  assert.deepEqual(
+    detectSources(kimiRoot).map((s) => s.target),
+    ["kimi-code"],
   );
 });
 
@@ -282,7 +297,7 @@ test("import from Claude: preview flags AGENTS.md overwrite; cancelling keeps it
     confirm: false,
   });
   const res = await rulesInit({ cwd: root, agents: ["claude", "codex"], env, run, prompt });
-  assert.deepEqual(seen.sources, ["claudecode", "codexcli"]);
+  assert.deepEqual(seen.sources, ["codexcli", "claudecode", "antigravity-cli", "kimi-code"]);
   assert.ok(
     calls.includes(
       "rulesync import --targets claudecode --features rules,mcp,subagents,skills,hooks --silent",

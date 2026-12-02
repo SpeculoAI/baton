@@ -51,14 +51,16 @@ function countDelta(current: number | undefined, previous: number | undefined): 
 
 /** A null baseline marks a new session; undefined means a resumed session has no previous snapshot. */
 export function turnUsage(
-  adapter: Pick<Adapter, "usage" | "usageCumulative">,
+  adapter: { capabilities: Pick<Adapter["capabilities"], "usage"> },
   current: TurnUsage | undefined,
   previousRaw: TurnUsage["raw"] | null | undefined,
 ): TurnUsage | undefined {
-  if (!current || previousRaw === null || !adapter.usageCumulative) return current;
+  const usage = adapter.capabilities.usage;
+  if (!current || previousRaw === null || usage.support !== "supported" || !usage.cumulative)
+    return current;
   if (!previousRaw) return undefined;
 
-  const previous = adapter.usage?.(previousRaw);
+  const previous = usage.normalize(previousRaw);
   if (!previous) return undefined;
   const input = countDelta(current.input, previous.input);
   const cached_input = countDelta(current.cached_input, previous.cached_input);

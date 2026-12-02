@@ -78,7 +78,7 @@ Tools hint: If you have codegraph available, prefer it over repeated grep.
 
 1. `baton agents`; use only installed targets.
 2. Build the graph of bounded jobs (prompt, files, edges). Pick a target per job and say why in one sentence.
-3. `baton start` every job whose dependencies are satisfied and whose paths do not overlap another live job. Use the [Handoff brief](#handoff-brief) template for its prompt and follow the independent review exception. Pass the job’s declared paths as repeated `--scope <glob>` (same data as the plan). Optional `--scope-on-violation warn|fail` (default `warn`). Review-only jobs: `--mode readonly`. When the project has an existing acceptance command (typecheck, unit tests), pass it as `--check "<cmd>"` so Baton runs it after each successful turn. For Cursor, Codex or Claude, pass `--model <id>` when the user names a model or the job needs a specific one. Default max 3 running at once; ask before going higher.
+3. `baton start` every job whose dependencies are satisfied and whose paths do not overlap another live job. Use the [Handoff brief](#handoff-brief) template for its prompt and follow the independent review exception. Pass the job’s declared paths as repeated `--scope <glob>` (same data as the plan). Optional `--scope-on-violation warn|fail` (default `warn`). Review-only jobs: `--mode readonly`. When the project has an existing acceptance command (typecheck, unit tests), pass it as `--check "<cmd>"` so Baton runs it after each successful turn. For Cursor, Codex, Claude, Agy or Kimi, pass `--model <id>` when the user names a model or the job needs a specific one. Cursor and Kimi reject `--effort`. Default max 3 running at once; ask before going higher.
 4. Wait on all live jobs at once. If the host can run a background shell and wake this session when it exits, start once and end the current turn:
    ```
    baton wait <id1> <id2> <id3> --until-done
@@ -169,7 +169,7 @@ Rules:
 - Do not delegate to the CLI vendor this host session already is
 - Max 3 jobs running at once unless the host approves more
 - Use --effort low for mechanical subtasks; raise --idle-timeout for slow, silent models
-- For Cursor, Codex or Claude, pass --model <id> when the user names a model or the job needs a specific one; never pass --effort to Cursor (it errors) — pick a tier-specific id from `cursor-agent --list-models` instead
+- For Cursor, Codex, Claude, Agy or Kimi, pass --model <id> when the user names a model or the job needs a specific one; never pass --effort to Cursor or Kimi (each rejects it) — for Cursor, pick a tier-specific id from `cursor-agent --list-models` instead
 - Prefer `start --isolate` per write job; review with `baton diff --stat`; `baton apply --remove` only with the user's consent; on `dirty_worktree` ask before `--allow-dirty`
 - Path-disjoint ready jobs may run in parallel; overlapping paths stay serialized; pass declared paths as `--scope`
 - Review-only jobs: `--mode readonly`

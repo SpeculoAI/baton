@@ -137,16 +137,48 @@ test("claude --model combines with --effort; without --model no model is passed 
   assert.equal("model_argv" in done, false);
 });
 
-test("--model on a target without model support is rejected", async (t) => {
-  const s = sandbox(t);
-  await assert.rejects(
-    () => s.run("start", "--target", "agy", "--prompt", "hi", "--model", "grok-4.7-xhigh"),
-    (err: NodeJS.ErrnoException & { stdout?: string }) => {
-      const body = JSON.parse(err.stdout || "{}") as { summary?: string };
-      assert.match(body.summary || "", /not support --model/i);
-      return true;
-    },
+function agyFixture(homeFixture: string) {
+  fs.writeFileSync(
+    homeFixture,
+    [
+      JSON.stringify({ event: "init", conversation_id: "agy-conv-1" }),
+      JSON.stringify({
+        event: "result",
+        result: { conversation_id: "agy-conv-1", status: "SUCCESS", response: "ok" },
+      }),
+    ].join("\n") + "\n",
   );
+}
+
+test("agy --model is passed on fresh and resume turns and kept in meta", async (t) => {
+  const s = sandbox(t);
+  agyFixture(s.fixture);
+  const argsFile = path.join(s.home, "args.txt");
+  s.env.FAKE_ARGS_FILE = argsFile;
+  const started = await s.run(
+    "start",
+    "--target",
+    "agy",
+    "--prompt",
+    "hi",
+    "--model",
+    " gemini-4 ",
+  );
+  assert.equal(started.model, "gemini-4");
+  assert.equal(started.model_argv, "gemini-4");
+  const done = await s.until(started.task_id);
+  assert.equal(done.status, "success");
+  let argv = fs.readFileSync(argsFile, "utf8").trimEnd().split("\n");
+  assert.equal(argv.filter((arg) => arg === "--model").length, 1);
+  assert.equal(argv[argv.indexOf("--model") + 1], "gemini-4");
+  await s.run("reply", started.task_id, "--prompt", "more");
+  const again = await s.until(started.task_id, (m) => m.turn === 2 && m.status !== "running");
+  assert.equal(again.status, "success");
+  argv = fs.readFileSync(argsFile, "utf8").trimEnd().split("\n");
+  assert.equal(argv[argv.indexOf("--conversation") + 1], "agy-conv-1");
+  assert.equal(argv[argv.indexOf("--model") + 1], "gemini-4");
+  assert.equal(again.model, "gemini-4");
+  assert.equal(again.model_argv, "gemini-4");
 });
 
 test("cursor: --effort fails fast at start, with or without --model", async (t) => {
@@ -218,7 +250,7 @@ test(
   },
 );
 
-test("reply --model overrides and clears model; unsupported target rejects reply --model", async (t) => {
+test("reply --model overrides and clears model; agy reply --model is passed", async (t) => {
   const s = sandbox(t);
   const argsFile = path.join(s.home, "args.txt");
   s.env.FAKE_ARGS_FILE = argsFile;
@@ -259,26 +291,13 @@ test("reply --model overrides and clears model; unsupported target rejects reply
   argv = fs.readFileSync(argsFile, "utf8").trimEnd().split("\n");
   assert.equal(argv.includes("-m"), false);
 
-  // Unsupported target rejects reply --model without advancing turn.
-  fs.writeFileSync(
-    s.fixture,
-    [
-      JSON.stringify({ event: "init", conversation_id: "agy-conv-1" }),
-      JSON.stringify({
-        event: "result",
-        result: { conversation_id: "agy-conv-1", status: "SUCCESS", response: "ok" },
-      }),
-    ].join("\n") + "\n",
-  );
+  agyFixture(s.fixture);
   const agyTask = await s.run("start", "--target", "agy", "--prompt", "hi");
   await s.until(agyTask.task_id);
-  await assert.rejects(
-    () => s.run("reply", agyTask.task_id, "--prompt", "next", "--model", "gemini-4"),
-    (err: NodeJS.ErrnoException & { stdout?: string }) => {
-      const body = JSON.parse(err.stdout || "{}") as { summary?: string };
-      assert.match(body.summary || "", /not support --model/i);
-      return true;
-    },
-  );
-  assert.equal(s.meta(agyTask.task_id).turn, 1);
+  const agyReply = await s.run("reply", agyTask.task_id, "--prompt", "next", "--model", "gemini-4");
+  assert.equal(agyReply.model, "gemini-4");
+  assert.equal(agyReply.model_argv, "gemini-4");
+  await s.until(agyTask.task_id, (m) => m.turn === 2 && m.status !== "running");
+  argv = fs.readFileSync(argsFile, "utf8").trimEnd().split("\n");
+  assert.equal(argv[argv.indexOf("--model") + 1], "gemini-4");
 });

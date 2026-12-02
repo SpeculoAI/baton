@@ -1,28 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { resolveCursorModelArg } from "#src/adapters/cursor";
 import { cursor } from "#src/adapters/cursor";
+import { resolveAdapterOptions } from "#src/adapters/index";
 
-test("resolveCursorModelArg: any effort → throw (cursor-agent rejects [effort=…])", () => {
-  assert.throws(() => resolveCursorModelArg(null, "ultra"), /does not support --effort/);
-  assert.throws(() => resolveCursorModelArg(undefined, "low"), /--list-models/);
-  assert.throws(
-    () => resolveCursorModelArg("claude-opus-4-8", "high"),
-    /does not support --effort/,
-  );
+test("cursor --effort is unsupported even with --allow-weak", () => {
+  for (const effort of ["ultra", "low", "high"] as const) {
+    assert.throws(
+      () => resolveAdapterOptions(cursor, { effort, allowWeak: true }),
+      (error: Error) => {
+        assert.match(error.message, /cursor does not support --effort/);
+        assert.match(error.message, /--list-models/);
+        return true;
+      },
+    );
+  }
 });
 
-test("resolveCursorModelArg: model only → bare id", () => {
-  assert.equal(resolveCursorModelArg("grok-4.7-xhigh", null), "grok-4.7-xhigh");
-  assert.equal(resolveCursorModelArg("  gpt-5.2  ", null), "gpt-5.2");
+test("cursor model resolves to the trimmed id and is omitted when blank", () => {
+  assert.equal(resolveAdapterOptions(cursor, { model: "grok-4.7-xhigh" }).model, "grok-4.7-xhigh");
+  assert.equal(resolveAdapterOptions(cursor, { model: "  gpt-5.2  " }).model, "gpt-5.2");
+  assert.equal(resolveAdapterOptions(cursor, { model: null }).model, undefined);
+  assert.equal(resolveAdapterOptions(cursor, {}).model, undefined);
 });
 
-test("resolveCursorModelArg: neither → null", () => {
-  assert.equal(resolveCursorModelArg(null, null), null);
-});
-
-test("cursor.build: model passed once; no model → no --model", () => {
+test("cursor.build: model passed once; effort is not an argv flag", () => {
   const onlyModel = cursor.build({
     bin: "c",
     cwd: "/w",
@@ -31,7 +33,7 @@ test("cursor.build: model passed once; no model → no --model", () => {
     reasoningEffort: null,
     model: "grok-4.7-xhigh",
   });
-  assert.equal(onlyModel.args.filter((a) => a === "--model").length, 1);
+  assert.equal(onlyModel.args.filter((arg) => arg === "--model").length, 1);
   assert.ok(onlyModel.args.includes("grok-4.7-xhigh"));
   const none = cursor.build({
     bin: "c",
@@ -42,16 +44,16 @@ test("cursor.build: model passed once; no model → no --model", () => {
     model: null,
   });
   assert.equal(none.args.includes("--model"), false);
-  assert.throws(
-    () =>
-      cursor.build({
-        bin: "c",
-        cwd: "/w",
-        prompt: "p",
-        sessionId: null,
-        reasoningEffort: "low",
-        model: null,
-      }),
-    /--effort/,
+  const effort = cursor.build({
+    bin: "c",
+    cwd: "/w",
+    prompt: "p",
+    sessionId: null,
+    reasoningEffort: "low",
+    model: null,
+  });
+  assert.equal(
+    effort.args.some((arg) => /effort/.test(arg)),
+    false,
   );
 });

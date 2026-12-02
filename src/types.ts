@@ -1,4 +1,5 @@
-export type Target = "codex" | "claude" | "agy" | "cursor" | "kimi";
+export const ADAPTER_IDS = ["codex", "claude", "cursor", "agy", "kimi"] as const;
+export type Target = (typeof ADAPTER_IDS)[number];
 export type Effort = "low" | "medium" | "high" | "ultra";
 export type TaskStatus =
   | "running"
@@ -36,6 +37,8 @@ export type RuleSupport = {
   conditional?: { file: string; unless: string[] }[];
   /** rulesync target id; omit when rulesync has no matching target. */
   rulesyncTarget?: string;
+  /** Files `rulesync import` can read for this target. */
+  importSource?: { label: string; files: string[] };
   /** Why generated config for a feature may not load in Baton's non-interactive run. */
   gates?: Partial<Record<EnvFeature, string>>;
 };
@@ -47,7 +50,7 @@ export type RulesyncReport = {
   target_configured: boolean | null;
   /** Features rulesync.jsonc configures for this target; empty when unknown or not configured. */
   features: string[];
-  /** Load-gate notes for configured features this target may not load (from Adapter.rules.gates). */
+  /** Load-gate notes for configured features this target may not load (from capabilities.rules.gates). */
   gates: string[];
 };
 export type RulesReport = {
@@ -160,15 +163,55 @@ export type SpawnSpec = {
   /** Value passed to the CLI as `--model` when applicable. */
   modelArg?: string;
 };
+export type UnsupportedOption = {
+  support: "unsupported";
+  /** Why this CLI cannot take the option. */
+  reason: string;
+  /** Optional substitute, shown in the rejection. */
+  hint?: string;
+};
+export type DegradableOption<TValue, TResolved> = {
+  support: "degraded";
+  /** What the fallback actually guarantees. Shown when refusing and when allowed. */
+  reason: string;
+  hint?: string;
+  /** Runs only after the caller passes `--allow-weak`. */
+  resolve(value: TValue): TResolved;
+};
+export type SupportedOption<TValue, TResolved> = {
+  support: "supported";
+  resolve(value: TValue): TResolved;
+};
+export type OptionCapability<TValue, TResolved> =
+  | SupportedOption<TValue, TResolved>
+  | DegradableOption<TValue, TResolved>
+  | UnsupportedOption;
+export type UsageCapability =
+  | {
+      support: "supported";
+      cumulative: boolean;
+      normalize(raw: TurnUsage["raw"]): Omit<TurnUsage, "raw"> | undefined;
+    }
+  | { support: "unsupported"; reason: string };
+export type ModelDiscoveryCapability =
+  | { support: "supported"; source: "stream"; read(line: string): string | null }
+  | { support: "supported"; source: "config"; read(env: NodeJS.ProcessEnv): string | null }
+  | { support: "unsupported"; reason: string };
+export type RulesCapability =
+  | ({ support: "supported" } & RuleSupport)
+  | { support: "unsupported"; reason: string };
+export type AdapterCapabilities = {
+  model: OptionCapability<string, string>;
+  effort: OptionCapability<Effort, string>;
+  readonly: OptionCapability<true, Enforcement>;
+  usage: UsageCapability;
+  modelDiscovery: ModelDiscoveryCapability;
+  rules: RulesCapability;
+};
 export type Adapter = {
   id: Target;
-  usage?(raw: TurnUsage["raw"]): Omit<TurnUsage, "raw"> | undefined;
-  usageCumulative?: true;
+  capabilities: AdapterCapabilities;
   resolve(env: NodeJS.ProcessEnv): string | null;
-  /** Readonly enforcement strength; omit or return null when unsupported. */
-  readonlyEnforcement?: Enforcement;
-  /** Native rule-file support and optional rulesync / load-gate metadata. */
-  rules?: RuleSupport;
   build(input: {
     bin: string;
     cwd: string;
@@ -180,8 +223,6 @@ export type Adapter = {
   }): SpawnSpec;
   parseLine(line: string): BatonEvent[] | null;
   sessionIdFrom(line: string): string | null;
-  modelFrom?(line: string): string | null;
-  defaultModel?(env: NodeJS.ProcessEnv): string | null;
   isAuthFailure(text: string): boolean;
 };
 export type GitChanges = {

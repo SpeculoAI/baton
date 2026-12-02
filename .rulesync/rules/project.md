@@ -22,5 +22,8 @@ Read [CONSTRAINTS.md](CONSTRAINTS.md) before writing code. Do not weaken it to m
 
 ## Architecture & Coding Standards
 - Detailed conventions (directory layering <= 7 files/dir, `test/` mirroring `src/`, `#src/` subpath imports banning `../`, single source of truth for CLI adapter capabilities, Zod at all trust/persistence boundaries, test `BATON_HOME` isolation): see [docs/rules/coding-standards.md](docs/rules/coding-standards.md).
+- `Adapter.capabilities` (`AdapterCapabilities`) is mandatory for every registered CLI. CLI and MCP command input goes through `src/core/command-schemas.ts` (`parseCommandInput`).
+- Oxlint rule `baton/no-per-target-branch` forbids `===` / `!==` / `==` / `!=` and `switch` branches on `ADAPTER_IDS` literals in `src/core/`, `src/cli.ts`, and `src/mcp.ts`.
+- After completing a Spec, delete in-progress `SPEC-*.md` and `tasks/*` files before final PR merge (git history preserves them).
 - Quality bar, coverage ratchets, and active exceptions: see [CONSTRAINTS.md](CONSTRAINTS.md).
 - After cloning, enable local hooks once: `git config core.hooksPath .githooks`.

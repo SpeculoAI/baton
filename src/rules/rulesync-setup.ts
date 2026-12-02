@@ -5,7 +5,7 @@ import path from "node:path";
 import spawn from "cross-spawn";
 
 import { which } from "#src/adapters/common";
-import { adapters } from "#src/adapters/index";
+import { ADAPTER_IDS, adapters, getAdapter } from "#src/adapters/index";
 import { redact } from "#src/shared/redact";
 
 import { hasRulesyncSource, resolveRulesync, rulesGitRoot, stripJsonc } from "./rules.ts";
@@ -67,21 +67,35 @@ export type RunFn = (command: string, args: string[], cwd: string) => Promise<Ru
 export function rulesyncTargets(agentIds: string[]): string[] {
   const out: string[] = [];
   for (const id of agentIds) {
-    const target = Object.hasOwn(adapters, id) ? adapters[id]!.rules?.rulesyncTarget : undefined;
+    const rules = getAdapter(id)?.capabilities.rules;
+    const target = rules?.support === "supported" ? rules.rulesyncTarget : undefined;
     if (target && !out.includes(target)) out.push(target);
   }
   return out;
 }
 
 export function mappedAgents(): string[] {
-  return Object.keys(adapters).filter((id) => adapters[id]!.rules?.rulesyncTarget);
+  return ADAPTER_IDS.filter((id) => {
+    const rules = adapters[id].capabilities.rules;
+    return rules.support === "supported" && Boolean(rules.rulesyncTarget);
+  });
 }
 
-const SOURCES: Array<{ target: string; label: string; files: string[] }> = [
-  { target: "claudecode", label: "CLAUDE.md", files: ["CLAUDE.md", ".claude/CLAUDE.md"] },
-  { target: "codexcli", label: "AGENTS.md", files: ["AGENTS.md"] },
-  { target: "cursor", label: ".cursor/rules", files: [".cursor/rules", ".cursorrules"] },
-];
+function importSources(): Array<{ target: string; label: string; files: string[] }> {
+  const sources: Array<{ target: string; label: string; files: string[] }> = [];
+  for (const id of ADAPTER_IDS) {
+    const rules = adapters[id].capabilities.rules;
+    if (rules.support !== "supported" || !rules.importSource || !rules.rulesyncTarget) continue;
+    sources.push({
+      target: rules.rulesyncTarget,
+      label: rules.importSource.label,
+      files: rules.importSource.files,
+    });
+  }
+  return sources;
+}
+
+const SOURCES = importSources();
 
 function nonEmpty(full: string): boolean {
   try {

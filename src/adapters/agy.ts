@@ -1,5 +1,5 @@
 import { redact } from "#src/shared/redact";
-import type { Adapter, BatonEvent, EventData, ToolKind, TurnUsage } from "#src/types";
+import type { Adapter, BatonEvent, Effort, EventData, ToolKind, TurnUsage } from "#src/types";
 
 import { authHit, shellIntent, usageEvent, which } from "./common.ts";
 
@@ -25,6 +25,10 @@ function normalizeUsage(raw: TurnUsage["raw"]): Omit<TurnUsage, "raw"> | undefin
   return { input, cached_input, output, ...(reasoning === undefined ? {} : { reasoning }) };
 }
 
+function effortArg(effort: Effort): string {
+  return effort === "ultra" ? "max" : effort;
+}
+
 function event(data: EventData): BatonEvent[] {
   return [{ ts: new Date().toISOString(), turn: 0, ...data }];
 }
@@ -39,25 +43,37 @@ function parse(line: string): any {
 
 export const agy: Adapter = {
   id: "agy",
-  usage: normalizeUsage,
-  usageCumulative: true,
-  readonlyEnforcement: "agent-enforced",
-  // Verified 2026-11-21: AGENTS.md / GEMINI.md / .agents/rules (and legacy .agent/rules). No load gates surveyed.
-  rules: {
-    files: [
-      "AGENTS.md",
-      "GEMINI.md",
-      ".agents/AGENTS.md",
-      ".agents/GEMINI.md",
-      ".agents/rules",
-      ".agent/rules",
-    ],
-    rulesyncTarget: "antigravity-cli",
+  capabilities: {
+    model: { support: "supported", resolve: (value) => value.trim() },
+    effort: { support: "supported", resolve: effortArg },
+    readonly: { support: "supported", resolve: () => "agent-enforced" },
+    usage: { support: "supported", cumulative: true, normalize: normalizeUsage },
+    modelDiscovery: {
+      support: "unsupported",
+      reason: "agy init events do not include a model field",
+    },
+    // Verified 2026-11-21: AGENTS.md / GEMINI.md / .agents/rules (and legacy .agent/rules). No load gates surveyed.
+    rules: {
+      support: "supported",
+      files: [
+        "AGENTS.md",
+        "GEMINI.md",
+        ".agents/AGENTS.md",
+        ".agents/GEMINI.md",
+        ".agents/rules",
+        ".agent/rules",
+      ],
+      rulesyncTarget: "antigravity-cli",
+      importSource: {
+        label: "GEMINI.md",
+        files: ["GEMINI.md", ".agents/rules", "AGENTS.md"],
+      },
+    },
   },
   resolve(env) {
     return which(["agy"], env);
   },
-  build({ bin, prompt, sessionId, reasoningEffort, mode }) {
+  build({ bin, prompt, sessionId, reasoningEffort, model, mode }) {
     // Verified 2026-11-25: agy has no plain-text stdin. `--print=` (empty) plus stream-json input reads one {"event":"user","message":{"content":…}} line per turn from stdin.
     const args = [
       "--print=",
@@ -68,13 +84,15 @@ export const agy: Adapter = {
       "--output-format",
       "stream-json",
     ];
-    if (reasoningEffort)
-      args.push("--effort", reasoningEffort === "ultra" ? "max" : reasoningEffort);
+    if (reasoningEffort) args.push("--effort", effortArg(reasoningEffort));
+    const modelArg = model?.trim() || undefined;
+    if (modelArg) args.push("--model", modelArg);
     if (sessionId) args.push("--conversation", sessionId);
     return {
       command: bin,
       args,
       stdin: `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`,
+      ...(modelArg ? { modelArg } : {}),
     };
   },
   sessionIdFrom(line) {

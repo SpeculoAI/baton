@@ -10,7 +10,31 @@ import { codex } from "#src/adapters/codex";
 import { which, authHit, assertArgvSafe } from "#src/adapters/common";
 import { getAdapter } from "#src/adapters/index";
 import { unseenRules } from "#src/rules/rules";
+import type { Adapter } from "#src/types";
 import { exe, fakeBin } from "#test/helpers";
+
+function rulesOf(adapter: Adapter) {
+  const rules = adapter.capabilities.rules;
+  if (rules.support !== "supported") throw new Error(`${adapter.id} rules`);
+  return rules;
+}
+
+function cumulative(adapter: Adapter): boolean {
+  const usage = adapter.capabilities.usage;
+  return usage.support === "supported" && usage.cumulative;
+}
+
+function streamModel(adapter: Adapter, line: string): string | null {
+  const discovery = adapter.capabilities.modelDiscovery;
+  if (discovery.support !== "supported" || discovery.source !== "stream") return null;
+  return discovery.read(line);
+}
+
+function configModel(adapter: Adapter, env: NodeJS.ProcessEnv): string | null {
+  const discovery = adapter.capabilities.modelDiscovery;
+  if (discovery.support !== "supported" || discovery.source !== "config") return null;
+  return discovery.read(env);
+}
 
 test("codex fixture parses messages, commands, file changes and failures; unknown lines are not dropped", () => {
   const lines = fs
@@ -95,7 +119,7 @@ test("Codex usage fixture reports classified calls and cumulative terminal usage
       },
     ],
   );
-  assert.equal(codex.usageCumulative, true);
+  assert.equal(cumulative(codex), true);
   const edit = codex.parseLine(
     '{"type":"item.started","item":{"type":"file_change","changes":[]}}',
   )?.[0];
@@ -142,7 +166,7 @@ test("Cursor usage fixture reports classified calls and per-turn terminal usage"
       },
     ],
   );
-  assert.ok(!cursor.usageCumulative);
+  assert.equal(cumulative(cursor), false);
   for (const [name, kind] of Object.entries({
     glob: "search",
     edit: "edit",
@@ -404,7 +428,7 @@ test("Claude usage fixture ignores duplicate assistant usage and keeps terminal 
       },
     ],
   );
-  assert.ok(!claude.usageCumulative);
+  assert.equal(cumulative(claude), false);
   const result = JSON.parse(lines.at(-1)!);
   result.usage.output_tokens_details.thinking_tokens = 0;
   const failed = claude.parseLine(JSON.stringify({ ...result, is_error: true, result: "boom" }))!;
@@ -459,7 +483,7 @@ test("AGY usage fixture ignores step usage and preserves the result message", ()
       },
     ],
   );
-  assert.equal(agy.usageCumulative, true);
+  assert.equal(cumulative(agy), true);
   const { result } = JSON.parse(lines.at(-1)!);
   const failed = agy.parseLine(
     JSON.stringify({ event: "result", result: { ...result, status: "ERROR", response: "boom" } }),
@@ -770,21 +794,21 @@ test("adapter rules: coverage matrix and rulesyncTarget / gates", () => {
   const codexA = getAdapter("codex")!;
   const cursor = getAdapter("cursor")!;
   const agy = getAdapter("agy")!;
-  assert.equal(claude.rules?.rulesyncTarget, "claudecode");
-  assert.equal(codexA.rules?.rulesyncTarget, "codexcli");
-  assert.equal(cursor.rules?.rulesyncTarget, "cursor");
-  assert.equal(agy.rules?.rulesyncTarget, "antigravity-cli");
-  assert.match(cursor.rules?.gates?.mcp ?? "", /--approve-mcps/);
-  assert.match(codexA.rules?.gates?.mcp ?? "", /trust/i);
-  assert.match(codexA.rules?.gates?.hooks ?? "", /hook/i);
-  assert.equal(claude.rules?.gates?.mcp, undefined);
+  assert.equal(rulesOf(claude).rulesyncTarget, "claudecode");
+  assert.equal(rulesOf(codexA).rulesyncTarget, "codexcli");
+  assert.equal(rulesOf(cursor).rulesyncTarget, "cursor");
+  assert.equal(rulesOf(agy).rulesyncTarget, "antigravity-cli");
+  assert.match(rulesOf(cursor).gates?.mcp ?? "", /--approve-mcps/);
+  assert.match(rulesOf(codexA).gates?.mcp ?? "", /trust/i);
+  assert.match(rulesOf(codexA).gates?.hooks ?? "", /hook/i);
+  assert.equal(rulesOf(claude).gates?.mcp, undefined);
 
-  assert.deepEqual(unseenRules(["CLAUDE.md"], codexA.rules), ["CLAUDE.md"]);
-  assert.deepEqual(unseenRules(["CLAUDE.md"], agy.rules), ["CLAUDE.md"]);
-  assert.deepEqual(unseenRules(["CLAUDE.md"], claude.rules), []);
-  assert.deepEqual(unseenRules(["CLAUDE.md"], cursor.rules), []);
-  assert.deepEqual(unseenRules(["AGENTS.md"], claude.rules), []);
-  assert.deepEqual(unseenRules(["AGENTS.md", "CLAUDE.md"], claude.rules), ["AGENTS.md"]);
+  assert.deepEqual(unseenRules(["CLAUDE.md"], rulesOf(codexA)), ["CLAUDE.md"]);
+  assert.deepEqual(unseenRules(["CLAUDE.md"], rulesOf(agy)), ["CLAUDE.md"]);
+  assert.deepEqual(unseenRules(["CLAUDE.md"], rulesOf(claude)), []);
+  assert.deepEqual(unseenRules(["CLAUDE.md"], rulesOf(cursor)), []);
+  assert.deepEqual(unseenRules(["AGENTS.md"], rulesOf(claude)), []);
+  assert.deepEqual(unseenRules(["AGENTS.md", "CLAUDE.md"], rulesOf(claude)), ["AGENTS.md"]);
 });
 
 test("assertArgvSafe: argv prompts pass on POSIX and to a Windows .exe; a .cmd shim refuses newlines and cmd.exe metacharacters", () => {
@@ -892,9 +916,9 @@ test("kimi 2.8.0 real stream-json: tool calls and results pair up, failed Bash i
     reasoningEffort: "high",
   });
   assert.ok(!effort.args.some((arg) => /effort/.test(arg)));
-  assert.match(effort.warning ?? "", /effort/);
-
-  assert.equal(kimi.readonlyEnforcement, undefined);
+  assert.equal(effort.warning, undefined);
+  assert.equal(kimi.capabilities.effort.support, "unsupported");
+  assert.equal(kimi.capabilities.readonly.support, "degraded");
   assert.ok(
     kimi.isAuthFailure(
       "error: failed to run prompt: No model configured. Run `kimi` and use /login to sign in, then retry; or set default_model in config.toml.",
@@ -911,29 +935,30 @@ test("adapters extract effective models from streams (claude, cursor) and top-le
   const codex = getAdapter("codex")!;
 
   const claudeModels = fixture("claude-2.1.323.stream.jsonl")
-    .map((line) => claude.modelFrom?.(line))
+    .map((line) => streamModel(claude, line))
     .filter(Boolean);
   assert.equal(claudeModels.at(-1), "claude-opus-5-5");
-  assert.equal(claude.modelFrom?.("not json"), null);
+  assert.equal(streamModel(claude, "not json"), null);
   assert.equal(
-    claude.modelFrom?.(
+    streamModel(
+      claude,
       JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-5-5", content: [] } }),
     ),
     "claude-sonnet-5-5",
   );
 
   const cursorModels = fixture("cursor-2026.11.11.stream.jsonl")
-    .map((line) => cursor.modelFrom?.(line))
+    .map((line) => streamModel(cursor, line))
     .filter(Boolean);
   assert.deepEqual(cursorModels, ["Grok 4.7 256K Extra High"]);
   assert.equal(
-    cursor.modelFrom?.(JSON.stringify({ type: "assistant", message: { content: [] } })),
+    streamModel(cursor, JSON.stringify({ type: "assistant", message: { content: [] } })),
     null,
   );
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "baton-codex-cfg-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  assert.equal(codex.defaultModel?.({ CODEX_HOME: dir }), null);
+  assert.equal(configModel(codex, { CODEX_HOME: dir }), null);
 
   fs.writeFileSync(
     path.join(dir, "config.toml"),
@@ -945,14 +970,14 @@ test("adapters extract effective models from streams (claude, cursor) and top-le
       'model = "gpt-6.2-astra"',
     ].join("\n"),
   );
-  assert.equal(codex.defaultModel?.({ CODEX_HOME: dir }), "gpt-6.2-sol");
+  assert.equal(configModel(codex, { CODEX_HOME: dir }), "gpt-6.2-sol");
 
   fs.writeFileSync(
     path.join(dir, "config.toml"),
     ["[profiles.alt]", 'model = "should-not-match"'].join("\n"),
   );
-  assert.equal(codex.defaultModel?.({ CODEX_HOME: dir }), null);
+  assert.equal(configModel(codex, { CODEX_HOME: dir }), null);
 
   fs.writeFileSync(path.join(dir, "config.toml"), "model = 'gpt-6.2-mini'\n");
-  assert.equal(codex.defaultModel?.({ CODEX_HOME: dir }), "gpt-6.2-mini");
+  assert.equal(configModel(codex, { CODEX_HOME: dir }), "gpt-6.2-mini");
 });

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { shellIntent } from "#src/adapters/common";
 import { summarizeEvents, turnUsage } from "#src/core/metrics";
-import type { Adapter, BatonEvent, EventData, TurnUsage } from "#src/types";
+import type { BatonEvent, EventData, TurnUsage } from "#src/types";
 
 test("shellIntent 类别和优先级", () => {
   const cases = [
@@ -85,13 +85,21 @@ test("summarizeEvents 取最后一个 usage 并去除事件元数据", () => {
 const raw = { received: 45, cached: 25, sent: 12, thoughts: 2 };
 const current: TurnUsage = { input: 45, cached_input: 25, output: 12, reasoning: 2, raw };
 const previous = { received: 30, cached: 18, sent: 10, thoughts: 2 };
-const cumulative: Pick<Adapter, "usageCumulative" | "usage"> = {
-  usageCumulative: true,
-  usage(raw) {
-    const { received: input, cached: cached_input, sent: output, thoughts: reasoning } = raw;
-    if (![input, cached_input, output].every(Number.isFinite)) return undefined;
-    return { input, cached_input, output, reasoning };
+const cumulative = {
+  capabilities: {
+    usage: {
+      support: "supported" as const,
+      cumulative: true,
+      normalize(raw: TurnUsage["raw"]) {
+        const { received: input, cached: cached_input, sent: output, thoughts: reasoning } = raw;
+        if (![input, cached_input, output].every(Number.isFinite)) return undefined;
+        return { input, cached_input, output, reasoning };
+      },
+    },
   },
+};
+const noUsage = {
+  capabilities: { usage: { support: "unsupported" as const, reason: "none" } },
 };
 
 test("turnUsage 使用 adapter 的归一方法并保留当前原始快照", () => {
@@ -108,9 +116,9 @@ test("turnUsage 区分新会话、续轮缺基线、本轮值和无 usage", () =
   assert.equal(turnUsage(cumulative, current, null), current);
   assert.equal(turnUsage(cumulative, current, undefined), undefined);
   assert.equal(turnUsage(cumulative, current, {}), undefined);
-  assert.equal(turnUsage({}, current, previous), current);
-  assert.equal(turnUsage({}, current, undefined), current);
-  assert.equal(turnUsage({}, undefined, null), undefined);
+  assert.equal(turnUsage(noUsage, current, previous), current);
+  assert.equal(turnUsage(noUsage, current, undefined), current);
+  assert.equal(turnUsage(noUsage, undefined, null), undefined);
   assert.equal(turnUsage(cumulative, undefined, previous), undefined);
 });
 

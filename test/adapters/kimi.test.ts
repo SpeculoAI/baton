@@ -96,7 +96,7 @@ test(
       (err: { stdout?: string }) => {
         assert.match(
           JSON.parse(err.stdout || "{}").summary || "",
-          /kimi cannot enforce read-only; add --allow-weak to allow it\./,
+          /kimi cannot natively enforce --readonly:.*Pass --allow-weak/,
         );
         return true;
       },
@@ -113,28 +113,36 @@ test(
       "--allow-weak",
     );
     assert.equal(started.enforcement, "none");
+    assert.match(started.warning || "", /git post-check/);
     assert.equal((await s.until(started.task_id)).status, "readonly_violation");
   },
 );
 
-test(
-  "kimi: the no-model / not-logged-in error is not_authenticated; --effort leaves a warning",
-  RUNS_FAKE,
-  async (t) => {
-    const s = sandbox(t);
-    fs.writeFileSync(
-      s.fixture,
-      "error: failed to run prompt: No model configured. Run `kimi` and use /login to sign in, then retry; or set default_model in config.toml.\n",
-    );
-    s.env.FAKE_EXIT = "1";
-    const denied = await s.run("start", "--target", "kimi", "--prompt", "hi");
-    assert.equal((await s.until(denied.task_id)).status, "not_authenticated");
+test("kimi: the no-model / not-logged-in error is not_authenticated", RUNS_FAKE, async (t) => {
+  const s = sandbox(t);
+  fs.writeFileSync(
+    s.fixture,
+    "error: failed to run prompt: No model configured. Run `kimi` and use /login to sign in, then retry; or set default_model in config.toml.\n",
+  );
+  s.env.FAKE_EXIT = "1";
+  const denied = await s.run("start", "--target", "kimi", "--prompt", "hi");
+  assert.equal((await s.until(denied.task_id)).status, "not_authenticated");
+});
 
-    kimiOutput(s.fixture);
-    s.env.FAKE_EXIT = "0";
-    const effort = await s.run("start", "--target", "kimi", "--prompt", "hi", "--effort", "high");
-    const done = await s.until(effort.task_id);
-    assert.equal(done.status, "success");
-    assert.match(done.warning || "", /--effort high was ignored/);
-  },
-);
+test("kimi: --effort is rejected, including with --allow-weak", async (t) => {
+  const s = sandbox(t);
+  for (const args of [
+    ["--effort", "high"],
+    ["--effort", "high", "--allow-weak"],
+  ]) {
+    await assert.rejects(
+      () => s.run("start", "--target", "kimi", "--prompt", "hi", ...args),
+      (err: { stdout?: string }) => {
+        const body = JSON.parse(err.stdout || "{}") as { summary?: string };
+        assert.match(body.summary || "", /kimi does not support --effort/);
+        assert.match(body.summary || "", /thinking-effort/);
+        return true;
+      },
+    );
+  }
+});

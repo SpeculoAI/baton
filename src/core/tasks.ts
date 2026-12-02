@@ -7,8 +7,19 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import crossSpawn from "cross-spawn";
 
-import { resolveCursorModelArg } from "#src/adapters/cursor";
-import { adapters, getAdapter } from "#src/adapters/index";
+import {
+  adapters,
+  getAdapter,
+  resolveAdapterOptions,
+  summarizeCapabilities,
+  type CapabilitySummary,
+} from "#src/adapters/index";
+import {
+  parseCommandInput,
+  ReplyInputSchema,
+  StartInputSchema,
+  WriteSafetySchema,
+} from "#src/core/command-schemas";
 import { dirtyPaths, gitRepoRoot, gitSnapshot, snapshotToBaseline } from "#src/git/git";
 import { normalizeScopeInput, scopePromptPrefix } from "#src/git/scope";
 import { loadExcerpts, renderExcerpts } from "#src/git/snippets";
@@ -40,7 +51,6 @@ import { redact } from "#src/shared/redact";
 import type {
   Author,
   Effort,
-  Enforcement,
   FailureReason,
   ModelSource,
   RulesMode,
@@ -96,10 +106,7 @@ export function resolveWriteSafety(
   isolate: boolean | undefined,
   allowDirty: boolean | undefined,
 ): void {
-  if (mode === "readonly" && (isolate || allowDirty)) {
-    throw new Error("--isolate and --allow-dirty are only for --mode write.");
-  }
-  if (isolate && allowDirty) throw new Error("--isolate and --allow-dirty cannot be combined.");
+  parseCommandInput(WriteSafetySchema, { mode, isolate, allowDirty });
 }
 
 type DirtyWorktreeResult = {
@@ -109,34 +116,10 @@ type DirtyWorktreeResult = {
   dirty_paths_truncated?: boolean;
 };
 
-/** Resolve readonly enforcement; throws unless allowWeak when strength is none. */
-export function resolveReadonlyEnforcement(
-  adapter: { id: string; readonlyEnforcement?: Enforcement },
-  mode: TaskMode | undefined,
-  allowWeak: boolean | undefined,
-): { mode?: TaskMode; enforcement?: Enforcement } {
-  if (allowWeak && mode !== "readonly")
-    throw new Error("--allow-weak is only for --mode readonly.");
-  if (!mode || mode === "write") return {};
-  // Runtime guard — CLI casts via `as TaskMode`.
-  if (mode !== "readonly") throw new Error("mode must be readonly or write.");
-  const enforcement = adapter.readonlyEnforcement ?? "none";
-  if (enforcement === "none" && !allowWeak) {
-    throw new Error(`${adapter.id} cannot enforce read-only; add --allow-weak to allow it.`);
-  }
-  if (allowWeak && enforcement !== "none")
-    throw new Error(`${adapter.id} has a read-only mapping; --allow-weak is not needed.`);
-  return { mode: "readonly", enforcement };
-}
 export type StartResult =
   | TaskMeta
   | { status: "failed" | "not_installed"; summary: string }
   | DirtyWorktreeResult;
-
-function positive(value: number, name: string): number {
-  if (!Number.isFinite(value) || value <= 0) throw new Error(`${name} must be a positive number.`);
-  return value;
-}
 
 // Node boot + module load takes ~150ms idle but >1s on a busy machine; a slow start is not a failure.
 // Stay under the 30s no-supervisor orphan window in orphaned().
@@ -188,55 +171,27 @@ function prepareTurnPrompt(
   };
 }
 
-function resolveModelFields(
-  target: Target,
-  rawModel: string | undefined,
-  effort: Effort | null | undefined,
-): { model?: string; model_argv?: string } {
-  const model = rawModel?.trim() || undefined;
-  if (
-    model &&
-    target !== "cursor" &&
-    target !== "codex" &&
-    target !== "claude" &&
-    target !== "kimi"
-  ) {
-    throw new Error(
-      `${target} does not support --model yet (cursor, codex, claude and kimi only).`,
-    );
-  }
-  let model_argv: string | undefined =
-    target === "codex" || target === "claude" || target === "kimi" ? model : undefined;
-  if (target === "cursor") {
-    const resolved = resolveCursorModelArg(model, effort ?? null);
-    if (resolved) model_argv = resolved;
-  }
-  return { model, model_argv };
-}
-
-export async function start(input: StartInput): Promise<StartResult> {
+export async function start(raw: StartInput): Promise<StartResult> {
   if (process.env.BATON_DELEGATION === "1")
     return { status: "failed", summary: "BATON_DELEGATION=1; refusing to delegate again." };
-  if (!input.prompt?.trim()) throw new Error("prompt is missing.");
+  const input = parseCommandInput(StartInputSchema, raw);
   const adapter = getAdapter(input.target);
   if (!adapter) throw new Error(`Unknown target: ${input.target}`);
-  const idle = positive(input.idleTimeout ?? 600, "idle_timeout");
-  const max = input.maxDuration == null ? null : positive(input.maxDuration, "max_duration");
-  if (input.reasoningEffort && !["low", "medium", "high", "ultra"].includes(input.reasoningEffort))
-    throw new Error("Unknown effort.");
-  const { model, model_argv } = resolveModelFields(adapter.id, input.model, input.reasoningEffort);
-  const modeFields = resolveReadonlyEnforcement(adapter, input.mode, input.allowWeak);
-  resolveWriteSafety(input.mode, input.isolate, input.allowDirty);
+  const idle = input.idleTimeout ?? 600;
+  const max = input.maxDuration ?? null;
+  const resolved = resolveAdapterOptions(adapter, {
+    model: input.model,
+    effort: input.reasoningEffort,
+    mode: input.mode,
+    allowWeak: input.allowWeak,
+  });
   const cwd = path.resolve(input.cwd || process.env.BATON_CWD || process.cwd());
   if (!fs.statSync(cwd).isDirectory()) throw new Error("cwd must be a directory.");
   if (!adapter.resolve(process.env))
     return { status: "not_installed", summary: `${input.target} is not on PATH.` };
   const rulesMode: RulesMode = input.rules ?? "check";
-  if (rulesMode !== "check" && rulesMode !== "pointer" && rulesMode !== "off") {
-    throw new Error("rules must be check, pointer, or off.");
-  }
   const scopeFields = normalizeScopeInput(input.scope, input.scopeOnViolation);
-  const writeMode = !modeFields.mode || modeFields.mode === "write";
+  const writeMode = input.mode !== "readonly";
   // Dirty-tree guard: in-place write only. --isolate skips this.
   if (writeMode && !input.isolate && !input.allowDirty) {
     const dirty = dirtyPaths(cwd);
@@ -296,6 +251,10 @@ export async function start(input: StartInput): Promise<StartResult> {
       base_sha: headSha(added.path),
     };
   }
+  if (resolved.warnings.length) {
+    const note = resolved.warnings.join("; ");
+    warning = warning ? `${warning}; ${note}` : note;
+  }
 
   let prepared: ReturnType<typeof prepareTurnPrompt>;
   try {
@@ -314,13 +273,15 @@ export async function start(input: StartInput): Promise<StartResult> {
   let scope_baseline: TaskMeta["scope_baseline"];
   let readonly_baseline: TaskMeta["readonly_baseline"];
   let prompt = prepared.prompt;
-  const needSnap = Boolean(scopeFields.scope?.length) || modeFields.mode === "readonly";
+  const needSnap = Boolean(scopeFields.scope?.length) || input.mode === "readonly";
   const snap = needSnap ? gitSnapshot(taskCwd) : null;
   let rules: RulesReport | undefined;
   let pointer = "";
   if (rulesMode !== "off") {
     const found = discoverRules(taskCwd);
-    const unseen = unseenRules(found, adapter.rules);
+    const ruleSupport =
+      adapter.capabilities.rules.support === "supported" ? adapter.capabilities.rules : undefined;
+    const unseen = unseenRules(found, ruleSupport);
     pointer = rulesMode === "pointer" ? rulesPointer(unseen) : "";
     rules = {
       mode: rulesMode,
@@ -332,7 +293,7 @@ export async function start(input: StartInput): Promise<StartResult> {
     if (hasRulesyncSource(repoRoot)) {
       const bin = resolveRulesync(repoRoot);
       const config = readRulesyncConfig(repoRoot);
-      rules.rulesync = buildRulesyncReport(config, adapter.rules, bin);
+      rules.rulesync = buildRulesyncReport(config, ruleSupport, bin);
     }
   }
   // Prefix order: scope, then rules pointer, then the user prompt (spec 3.5).
@@ -343,7 +304,7 @@ export async function start(input: StartInput): Promise<StartResult> {
     scope_baseline = snapshotToBaseline(snap);
     prompt = `${scopePromptPrefix(scopeFields.scope)}${prompt}`;
   }
-  if (modeFields.mode === "readonly" && snap?.head) readonly_baseline = snapshotToBaseline(snap);
+  if (input.mode === "readonly" && snap?.head) readonly_baseline = snapshotToBaseline(snap);
   const now = new Date().toISOString();
   const meta: TaskMeta = {
     task_id,
@@ -355,9 +316,10 @@ export async function start(input: StartInput): Promise<StartResult> {
     turn: 1,
     session_id: null,
     reasoning_effort: input.reasoningEffort,
-    model,
-    model_argv,
-    ...modeFields,
+    ...(resolved.model ? { model: resolved.model, model_argv: resolved.model } : {}),
+    ...(input.mode === "readonly" && resolved.readonly
+      ? { mode: "readonly" as const, enforcement: resolved.readonly }
+      : {}),
     readonly_baseline,
     idle_timeout_s: idle,
     max_duration_s: max,
@@ -711,8 +673,16 @@ export async function reply(
   taskDir(id);
   if (process.env.BATON_DELEGATION === "1")
     throw new Error("BATON_DELEGATION=1; refusing to delegate again.");
-  if (!prompt.trim()) throw new Error("prompt is missing.");
-  if (author !== "host" && author !== "human") throw new Error("as must be host or human.");
+  parseCommandInput(ReplyInputSchema, {
+    taskId: id,
+    prompt,
+    author,
+    files,
+    scope: options?.scope,
+    scopeOnViolation: options?.scopeOnViolation,
+    check: options?.check,
+    model: options?.model,
+  });
   const current = status(id);
   const busy = { task_id: id, status: "busy" as const, summary: "This task is running." };
   if (current.status === "running") return busy;
@@ -739,8 +709,14 @@ export async function reply(
     )
       throw new Error(`Cannot continue a task in status ${meta.status}.`);
     if (!meta.session_id) throw new Error("No session_id; cannot resume the session.");
-    if (!getAdapter(meta.target)?.resolve(process.env))
-      throw new Error(`${meta.target} is not on PATH.`);
+    const adapter = getAdapter(meta.target);
+    if (!adapter?.resolve(process.env)) throw new Error(`${meta.target} is not on PATH.`);
+    const resolved = resolveAdapterOptions(adapter, {
+      model: options?.model !== undefined ? options.model : meta.model,
+      effort: meta.reasoning_effort,
+      mode: meta.mode,
+      allowWeak: meta.mode === "readonly" && meta.enforcement === "none",
+    });
     const prepared = prepareTurnPrompt(meta.cwd, prompt, files);
     next = {
       ...meta,
@@ -757,17 +733,15 @@ export async function reply(
     delete next.failure_reason;
     delete next.hint;
     delete next.warning;
+    if (resolved.warnings.length) next.warning = resolved.warnings.join("; ");
     delete next.scope_violations;
     delete next.readonly_violations;
     delete next.check;
 
     if (options?.model !== undefined) {
-      const trimmed = options.model.trim();
-      if (trimmed) {
-        const resolved = resolveModelFields(meta.target, trimmed, meta.reasoning_effort);
+      if (resolved.model) {
         next.model = resolved.model;
-        if (resolved.model_argv !== undefined) next.model_argv = resolved.model_argv;
-        else delete next.model_argv;
+        next.model_argv = resolved.model;
       } else {
         delete next.model;
         delete next.model_argv;
@@ -877,15 +851,20 @@ export function prune(older: number): string[] {
   return deleted;
 }
 
-export function agents(
-  env: NodeJS.ProcessEnv = process.env,
-): { id: string; installed: boolean; bin: string | null; version: string | null }[] {
+export function agents(env: NodeJS.ProcessEnv = process.env): {
+  id: Target;
+  installed: boolean;
+  bin: string | null;
+  version: string | null;
+  capabilities: CapabilitySummary;
+}[] {
   return Object.values(adapters).map((adapter) => {
+    const capabilities = summarizeCapabilities(adapter);
     const bin = adapter.resolve(env);
-    if (!bin) return { id: adapter.id, installed: false, bin: null, version: null };
+    if (!bin) return { id: adapter.id, installed: false, bin: null, version: null, capabilities };
     const ran = crossSpawn.sync(bin, ["--version"], { encoding: "utf8", timeout: 5000, env });
     const version =
       `${ran.stdout || ""}\n${ran.stderr || ""}`.trim().split("\n").filter(Boolean)[0] || null;
-    return { id: adapter.id, installed: true, bin, version };
+    return { id: adapter.id, installed: true, bin, version, capabilities };
   });
 }
