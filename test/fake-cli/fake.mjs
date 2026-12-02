@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 // Fake agent CLI for baton tests (codex, claude, cursor-agent, agent). Behaviour comes from FAKE_* env vars:
 //   FAKE_ARGS_FILE        write argv, one per line
 //   FAKE_INPUT_FILE       write stdin to this file (otherwise stdin is drained)
@@ -10,14 +11,14 @@
 //   FAKE_REMOVE_LAST=1    delete the file named after --output-last-message
 //   FAKE_EXIT             exit code (default 0)
 import fs from "node:fs";
-import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const env = process.env;
 const args = process.argv.slice(2);
 const seconds = (value) => sleep(Number(value) * 1000);
 
-if (env.FAKE_ARGS_FILE) fs.writeFileSync(env.FAKE_ARGS_FILE, args.length ? args.map((arg) => `${arg}\n`).join("") : "\n");
+if (env.FAKE_ARGS_FILE)
+  fs.writeFileSync(env.FAKE_ARGS_FILE, args.length ? args.map((arg) => `${arg}\n`).join("") : "\n");
 
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
@@ -25,7 +26,11 @@ if (env.FAKE_INPUT_FILE) fs.writeFileSync(env.FAKE_INPUT_FILE, Buffer.concat(inp
 
 if (env.FAKE_CHILD_PID_FILE) {
   // Inherits stdio like a shell background job, so the worker's pipes stay open until the grandchild dies.
-  const grandchild = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"], { stdio: "inherit" });
+  const grandchild = spawn(
+    process.execPath,
+    ["-e", "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],
+    { stdio: "inherit" },
+  );
   grandchild.unref();
   fs.writeFileSync(env.FAKE_CHILD_PID_FILE, `${grandchild.pid}\n`);
 }
@@ -40,7 +45,11 @@ if (env.FAKE_TICKS) {
 if (env.FAKE_SLEEP) await seconds(env.FAKE_SLEEP);
 if (env.FAKE_WRITE) fs.writeFileSync(env.FAKE_WRITE, env.FAKE_WRITE_CONTENT || "x");
 if (env.FAKE_FIXTURE) {
-  try { process.stdout.write(fs.readFileSync(env.FAKE_FIXTURE)); } catch (error) { process.stderr.write(`${error.message}\n`); }
+  try {
+    process.stdout.write(fs.readFileSync(env.FAKE_FIXTURE));
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+  }
 }
 if (env.FAKE_HANG === "1") {
   setInterval(() => {}, 1000);

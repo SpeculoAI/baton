@@ -1,15 +1,28 @@
-import type { Adapter, BatonEvent, EventData, ToolKind, TurnUsage } from "../types.ts";
-import { redact } from "../redact.ts";
+import { redact } from "#src/shared/redact";
+import type { Adapter, BatonEvent, EventData, ToolKind, TurnUsage } from "#src/types";
+
 import { authHit, shellIntent, usageEvent, which } from "./common.ts";
 
 const AUTH = ["not logged in", "please run /login", "invalid api key"];
 const KINDS = new Map<string, ToolKind>([
-  ["Read", "read"], ["Grep", "search"], ["Glob", "search"], ["LS", "search"],
-  ["Edit", "edit"], ["MultiEdit", "edit"], ["Write", "edit"], ["NotebookEdit", "edit"], ["Bash", "shell"],
+  ["Read", "read"],
+  ["Grep", "search"],
+  ["Glob", "search"],
+  ["LS", "search"],
+  ["Edit", "edit"],
+  ["MultiEdit", "edit"],
+  ["Write", "edit"],
+  ["NotebookEdit", "edit"],
+  ["Bash", "shell"],
 ]);
 
 function normalizeUsage(raw: TurnUsage["raw"]): Omit<TurnUsage, "raw"> | undefined {
-  const { input_tokens, cache_read_input_tokens: cached_input, cache_creation_input_tokens, output_tokens: output } = raw;
+  const {
+    input_tokens,
+    cache_read_input_tokens: cached_input,
+    cache_creation_input_tokens,
+    output_tokens: output,
+  } = raw;
   const input = input_tokens + cached_input + cache_creation_input_tokens;
   if (![input, cached_input, output].every(Number.isFinite)) return undefined;
   return { input, cached_input, output };
@@ -20,7 +33,11 @@ function stamp(data: EventData): BatonEvent {
 }
 
 function parse(line: string): any {
-  try { return JSON.parse(line); } catch { return null; }
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
 }
 
 function contentText(content: unknown): string {
@@ -37,7 +54,9 @@ export const claude: Adapter = {
   // Baton uses -p, which loads project .mcp.json without an approval prompt (no mcp gate).
   rules: {
     files: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
-    conditional: [{ file: "AGENTS.md", unless: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"] }],
+    conditional: [
+      { file: "AGENTS.md", unless: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"] },
+    ],
     rulesyncTarget: "claudecode",
   },
   resolve(env) {
@@ -46,8 +65,18 @@ export const claude: Adapter = {
   build({ bin, prompt, sessionId, reasoningEffort, model, mode }) {
     // stream-json requires --verbose with -p.
     const permission = mode === "readonly" ? "plan" : "acceptEdits";
-    const args = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", permission, "--permission-prompts", "none"];
-    if (reasoningEffort) args.push("--effort", reasoningEffort === "ultra" ? "max" : reasoningEffort);
+    const args = [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      permission,
+      "--permission-prompts",
+      "none",
+    ];
+    if (reasoningEffort)
+      args.push("--effort", reasoningEffort === "ultra" ? "max" : reasoningEffort);
     // Verified 2026-11-24 (Claude Code 2.1.332): --resume without --model falls back to the default model, so pass it every turn.
     const modelArg = model?.trim() || undefined;
     if (modelArg) args.push("--model", modelArg);
@@ -57,15 +86,18 @@ export const claude: Adapter = {
   },
   sessionIdFrom(line) {
     const obj = parse(line);
-    return obj?.type === "system" && obj.subtype === "init" && typeof obj.session_id === "string" ? obj.session_id : null;
+    return obj?.type === "system" && obj.subtype === "init" && typeof obj.session_id === "string"
+      ? obj.session_id
+      : null;
   },
   modelFrom(line) {
     const obj = parse(line);
-    const candidate = obj?.type === "system" && obj.subtype === "init"
-      ? obj.model
-      : obj?.type === "assistant"
-        ? obj.message?.model
-        : null;
+    const candidate =
+      obj?.type === "system" && obj.subtype === "init"
+        ? obj.model
+        : obj?.type === "assistant"
+          ? obj.message?.model
+          : null;
     return typeof candidate === "string" && candidate.trim() ? candidate.trim() : null;
   },
   parseLine(line) {
@@ -76,15 +108,25 @@ export const claude: Adapter = {
     const parts: any[] = Array.isArray(obj.message?.content) ? obj.message.content : [];
     if (obj.type === "assistant") {
       const events: BatonEvent[] = [];
-      const text = parts.filter((p) => p?.type === "text" && typeof p.text === "string").map((p) => p.text).join("");
+      const text = parts
+        .filter((p) => p?.type === "text" && typeof p.text === "string")
+        .map((p) => p.text)
+        .join("");
       for (const p of parts) {
         if (p?.type !== "tool_use") continue;
         const input = p.input ?? {};
         const name = String(p.name ?? "tool");
         const kind = KINDS.get(name) ?? "other";
-        const intent = kind === "shell" && typeof input.command === "string" ? shellIntent(input.command) : undefined;
-        const detail = redact(String(input.command ?? input.file_path ?? input.path ?? JSON.stringify(input))).slice(0, 200);
-        events.push(stamp({ type: "tool_call", name, kind, ...(intent ? { intent } : {}), detail }));
+        const intent =
+          kind === "shell" && typeof input.command === "string"
+            ? shellIntent(input.command)
+            : undefined;
+        const detail = redact(
+          String(input.command ?? input.file_path ?? input.path ?? JSON.stringify(input)),
+        ).slice(0, 200);
+        events.push(
+          stamp({ type: "tool_call", name, kind, ...(intent ? { intent } : {}), detail }),
+        );
       }
       if (text) events.push(stamp({ type: "message", text }));
       return events;
@@ -92,11 +134,25 @@ export const claude: Adapter = {
     if (obj.type === "user") {
       return parts
         .filter((p) => p?.type === "tool_result")
-        .map((p) => stamp({ type: "tool_result", name: "tool", ok: p.is_error !== true, detail: redact(contentText(p.content)).slice(0, 200) }));
+        .map((p) =>
+          stamp({
+            type: "tool_result",
+            name: "tool",
+            ok: p.is_error !== true,
+            detail: redact(contentText(p.content)).slice(0, 200),
+          }),
+        );
     }
     if (obj.type === "result") {
       // The final text was already emitted as an assistant message.
-      const events = obj.is_error ? [stamp({ type: "error", text: redact(String(obj.result ?? obj.subtype ?? "claude returned an error")) })] : [];
+      const events = obj.is_error
+        ? [
+            stamp({
+              type: "error",
+              text: redact(String(obj.result ?? obj.subtype ?? "claude returned an error")),
+            }),
+          ]
+        : [];
       const usage = usageEvent(obj.usage, normalizeUsage);
       if (usage) {
         const reasoning = obj.usage.output_tokens_details?.thinking_tokens;

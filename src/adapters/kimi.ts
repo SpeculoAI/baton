@@ -1,5 +1,6 @@
-import type { Adapter, BatonEvent, EventData, SpawnSpec, ToolKind } from "../types.ts";
-import { redact } from "../redact.ts";
+import { redact } from "#src/shared/redact";
+import type { Adapter, BatonEvent, EventData, SpawnSpec, ToolKind } from "#src/types";
+
 import { assertArgvSafe, authHit, shellIntent, which } from "./common.ts";
 
 // Verified 2026-11-26 (kimi 2.8.0): stderr when no account or model is set up.
@@ -7,8 +8,12 @@ const AUTH = ["no model configured", "use /login"];
 // Verified 2026-11-26 (kimi 2.8.0): the Bash tool result has no status field, only this trailer on failure.
 const FAILED = /Command failed with exit code: \d+\.\s*$/;
 const KINDS = new Map<string, ToolKind>([
-  ["Read", "read"], ["Grep", "search"], ["Glob", "search"],
-  ["Edit", "edit"], ["Write", "edit"], ["Bash", "shell"],
+  ["Read", "read"],
+  ["Grep", "search"],
+  ["Glob", "search"],
+  ["Edit", "edit"],
+  ["Write", "edit"],
+  ["Bash", "shell"],
 ]);
 
 function stamp(data: EventData): BatonEvent {
@@ -16,7 +21,11 @@ function stamp(data: EventData): BatonEvent {
 }
 
 function parse(line: string): any {
-  try { return JSON.parse(line); } catch { return null; }
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
 }
 
 export const kimi: Adapter = {
@@ -42,16 +51,26 @@ export const kimi: Adapter = {
     const modelArg = model?.trim() || undefined;
     if (modelArg) args.push("-m", modelArg);
     if (sessionId) args.push("-S", sessionId);
-    assertArgvSafe(bin, args, process.platform, "Install the native kimi.exe with the official install.ps1 instead of the npm package.");
+    assertArgvSafe(
+      bin,
+      args,
+      process.platform,
+      "Install the native kimi.exe with the official install.ps1 instead of the npm package.",
+    );
     const spec: SpawnSpec = { command: bin, args, stdin: null };
     if (modelArg) spec.modelArg = modelArg;
     // kimi has no thinking-effort flag (only config.toml [thinking] effort).
-    if (reasoningEffort) spec.warning = `kimi has no command-line thinking effort; --effort ${reasoningEffort} was ignored.`;
+    if (reasoningEffort)
+      spec.warning = `kimi has no command-line thinking effort; --effort ${reasoningEffort} was ignored.`;
     return spec;
   },
   sessionIdFrom(line) {
     const obj = parse(line);
-    return obj?.role === "meta" && obj.type === "session.resume_hint" && typeof obj.session_id === "string" ? obj.session_id : null;
+    return obj?.role === "meta" &&
+      obj.type === "session.resume_hint" &&
+      typeof obj.session_id === "string"
+      ? obj.session_id
+      : null;
   },
   parseLine(line) {
     const obj = parse(line);
@@ -67,16 +86,29 @@ export const kimi: Adapter = {
         const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? {});
         const input = parse(text);
         const command = input?.command;
-        const intent = kind === "shell" && typeof command === "string" ? shellIntent(command) : undefined;
-        const detail = redact(String(command ?? input?.path ?? input?.file_path ?? text)).slice(0, 200);
+        const intent =
+          kind === "shell" && typeof command === "string" ? shellIntent(command) : undefined;
+        const detail = redact(String(command ?? input?.path ?? input?.file_path ?? text)).slice(
+          0,
+          200,
+        );
         return stamp({ type: "tool_call", name, kind, ...(intent ? { intent } : {}), detail });
       });
-      if (typeof obj.content === "string" && obj.content) events.push(stamp({ type: "message", text: obj.content }));
+      if (typeof obj.content === "string" && obj.content)
+        events.push(stamp({ type: "message", text: obj.content }));
       return events;
     }
     if (obj.role === "tool") {
-      const content = typeof obj.content === "string" ? obj.content : JSON.stringify(obj.content ?? "");
-      return [stamp({ type: "tool_result", name: "tool", ok: !FAILED.test(content), detail: redact(content).slice(0, 200) })];
+      const content =
+        typeof obj.content === "string" ? obj.content : JSON.stringify(obj.content ?? "");
+      return [
+        stamp({
+          type: "tool_result",
+          name: "tool",
+          ok: !FAILED.test(content),
+          detail: redact(content).slice(0, 200),
+        }),
+      ];
     }
     return null;
   },

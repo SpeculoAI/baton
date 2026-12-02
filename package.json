@@ -4,6 +4,11 @@
   "description": "Hand a bounded coding task to another local agent CLI, then continue the same session when it needs a decision.",
   "license": "MIT",
   "type": "module",
+  "imports": {
+    "#src/*": "./src/*.ts",
+    "#test/*": "./test/*.ts",
+    "#scripts/*": "./scripts/*.ts"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/SpeculoAI/baton.git"
@@ -16,16 +21,25 @@
   ],
   "scripts": {
     "start": "node src/cli.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node --input-type=module -e \"import fs from 'node:fs'; fs.rmSync('dist', { recursive: true, force: true });\" && tsc -p tsconfig.build.json && node scripts/emit-dist-pkg.ts",
     "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --type-aware",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "knip": "knip",
     "test": "tsc --noEmit && node --test \"test/**/*.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "test:coverage": "node --input-type=module -e \"import fs from 'node:fs'; fs.mkdirSync('.coverage', { recursive: true });\" && node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.ts\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=.coverage/lcov.info \"test/**/*.test.ts\"",
+    "check:fast": "npm run typecheck && npm run lint && npm run format:check && node scripts/floor-guard.ts && gitleaks dir . --redact --no-banner",
+    "check:task": "npm run check:fast && npm run knip && npm run test:coverage && node scripts/check-coverage.ts --min 70",
+    "check:full": "npm run check:task && node scripts/check-coverage.ts --ratchet && osv-scanner scan source -r ."
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",
     "@modelcontextprotocol/sdk": "^1.20.2",
     "cross-spawn": "^7.1.2",
-    "picomatch": "^4.0.7"
+    "picomatch": "^4.0.7",
+    "zod": "^4.6.7"
   },
   "engines": {
     "node": ">=20.17"
@@ -37,6 +51,10 @@
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^26.6.6",
     "@types/picomatch": "^4.0.3",
+    "knip": "^6.50.0",
+    "oxfmt": "0.80.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "7.0.2008",
     "typescript": "^7.0.2"
   }
 }

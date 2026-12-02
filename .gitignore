@@ -3,3 +3,4 @@ test/tmp-
 dist/
 .manual-verify/
 .worktrees/
+.coverage/
