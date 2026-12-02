@@ -51,7 +51,11 @@ function modelFrom(line: string): string | null {
 export const cursor: Adapter = {
   id: "cursor",
   capabilities: {
-    model: { support: "supported", resolve: (value) => value.trim() },
+    model: {
+      support: "supported",
+      listHint: "run `cursor-agent --list-models` to list available models",
+      resolve: (value) => value.trim(),
+    },
     // Verified 2026-11-23 (cursor-agent 2026.11.22): any `<id>[effort=…]` form is rejected ("Cannot use this model");
     // the tier lives in the model id itself (e.g. gpt-5.3-codex-high), so `--effort` cannot be mapped.
     effort: {

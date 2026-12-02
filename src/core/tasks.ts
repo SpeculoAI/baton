@@ -524,10 +524,16 @@ export function result(
     throw new Error(`turn must be an integer from 1 to ${meta.turn}.`);
   const turn = readTurn(id, n);
   if (turn.status === "running") throw new Error(`Turn ${n} is still running; wait for it first.`);
-  if (!turn.final_message)
+  if (!turn.final_message) {
+    if (turn.status !== "success") {
+      throw new Error(
+        `Turn ${n} ended with status ${turn.status} and has no recorded final message; use baton status or baton tail.`,
+      );
+    }
     throw new Error(
       `Turn ${n} has no recorded final message (older baton, or the agent sent none); use baton tail.`,
     );
+  }
   return { task_id: id, turn: n, status: turn.status, final_message: turn.final_message };
 }
 
@@ -668,6 +674,7 @@ export async function reply(
     scopeOnViolation?: ScopeOnViolation;
     check?: string;
     model?: string;
+    effort?: Effort | "";
   },
 ): Promise<TaskMeta | { task_id: string; status: "busy"; summary: string }> {
   taskDir(id);
@@ -713,7 +720,7 @@ export async function reply(
     if (!adapter?.resolve(process.env)) throw new Error(`${meta.target} is not on PATH.`);
     const resolved = resolveAdapterOptions(adapter, {
       model: options?.model !== undefined ? options.model : meta.model,
-      effort: meta.reasoning_effort,
+      effort: options?.effort !== undefined ? options.effort || undefined : meta.reasoning_effort,
       mode: meta.mode,
       allowWeak: meta.mode === "readonly" && meta.enforcement === "none",
     });
@@ -731,6 +738,7 @@ export async function reply(
     delete next.decision;
     delete next.summary;
     delete next.failure_reason;
+    delete next.quota_resets_at;
     delete next.hint;
     delete next.warning;
     if (resolved.warnings.length) next.warning = resolved.warnings.join("; ");
@@ -746,6 +754,10 @@ export async function reply(
         delete next.model;
         delete next.model_argv;
       }
+    }
+    if (options?.effort !== undefined) {
+      if (options.effort) next.reasoning_effort = options.effort;
+      else delete next.reasoning_effort;
     }
 
     const requestedScope = options?.scope;

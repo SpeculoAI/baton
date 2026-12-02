@@ -165,12 +165,14 @@ async function main(): Promise<void> {
       scopeOnViolation: values["scope-on-violation"],
       check: values.check,
       model: values.model,
+      effort: values.effort,
     });
     result = await reply(parsed.taskId, parsed.prompt, parsed.author ?? "host", parsed.files, {
       scope: parsed.scope,
       scopeOnViolation: parsed.scopeOnViolation,
       check: parsed.check,
       model: parsed.model,
+      effort: parsed.effort,
     });
     if ((result as { status: string }).status !== "running") process.exitCode = 1;
   } else if (command === "wait") {

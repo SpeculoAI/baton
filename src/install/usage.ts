@@ -94,8 +94,8 @@ export const COMMANDS = {
       file: FILE_OPTION,
       effort: {
         type: "string",
-        arg: "low|medium|high|ultra",
-        desc: `Reasoning effort for ${effortList}`,
+        arg: "low|medium|high|xhigh|ultra",
+        desc: `Reasoning effort for ${effortList} (ultra maps to max on claude and agy); kept across reply`,
       },
       model: {
         type: "string",
@@ -209,7 +209,7 @@ export const COMMANDS = {
   },
   reply: {
     usage:
-      "baton reply <task_id> [--prompt <text> | stdin] [--as host|human] [--file <path>[:N[-M]]]... [--scope <glob>]... [--scope-on-violation warn|fail] [--check <cmd>] [--model <id>]",
+      "baton reply <task_id> [--prompt <text> | stdin] [--as host|human] [--file <path>[:N[-M]]]... [--scope <glob>]... [--scope-on-violation warn|fail] [--check <cmd>] [--model <id>] [--effort <level>]",
     summary: "Start the next turn in the same session, including after resumable startup failures.",
     options: {
       prompt: { type: "string", arg: "text", desc: "Reply text; read from stdin when omitted" },
@@ -235,6 +235,11 @@ export const COMMANDS = {
         type: "string",
         arg: "id",
         desc: `Override the model for future turns (${modelList}); pass an empty string to clear it`,
+      },
+      effort: {
+        type: "string",
+        arg: "low|medium|high|xhigh|ultra",
+        desc: `Override reasoning effort for future turns (${effortList}; ultra maps to max on claude and agy); pass an empty string to clear it`,
       },
     },
     notes: [

@@ -23,7 +23,7 @@ import type {
   UsageCapability,
 } from "#src/types";
 
-const EFFORTS: Effort[] = ["low", "medium", "high", "ultra"];
+const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "ultra"];
 const DOMAINS = ["model", "effort", "readonly", "usage", "modelDiscovery", "rules"] as const;
 
 function supportedRules(adapter: Adapter) {

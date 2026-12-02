@@ -1,6 +1,6 @@
 export const ADAPTER_IDS = ["codex", "claude", "cursor", "agy", "kimi"] as const;
 export type Target = (typeof ADAPTER_IDS)[number];
-export type Effort = "low" | "medium" | "high" | "ultra";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "ultra";
 export type TaskStatus =
   | "running"
   | "needs_input"
@@ -99,6 +99,8 @@ export type TaskMeta = {
   decision?: { question: string; options: string[] };
   summary?: string;
   failure_reason?: FailureReason;
+  /** ISO-8601 timestamp when a quota_exceeded limit resets, parsed from CLI output. */
+  quota_resets_at?: string;
   hint?: string;
   warning?: string;
   /** Set when start bypassed the dirty-tree guard via --allow-dirty. */
@@ -180,6 +182,8 @@ export type DegradableOption<TValue, TResolved> = {
 };
 export type SupportedOption<TValue, TResolved> = {
   support: "supported";
+  /** Optional command hint for discovering valid values (e.g. `agy models`). */
+  listHint?: string;
   resolve(value: TValue): TResolved;
 };
 export type OptionCapability<TValue, TResolved> =
