@@ -1,86 +1,85 @@
-# Implementation Plan: rulesync 分发渠道
+# Implementation Plan: AI 工程规范、目录分层与质量门禁体系
 
-Source spec: `SPEC-rulesync-channel.md`
+Source spec: `SPEC-engineering-standards.md`
 Task list: `tasks/todo.md`
 
 ## Overview
 
-在 `baton install` / `update` / `uninstall` 里增加可选的 rulesync 渠道：用户确认后，baton 把全局 rulesync 配置里 baton source 的 `ref` 钉到 CLI 版本，并执行用户的同步命令，不再安装各家插件。没有选择 rulesync 渠道时，所有命令的行为和输出保持不变。
+为 `@speculoai/baton` 落地一套跨平台、毫秒级静态反馈的工程规范与目录体系：通过 Node 原生 Subpath Imports（`#/`）与 `dist/package.json` 解决单包 `npm` 开发与发布双路径解析；按职责把 `src/` 与 `test/` 拆分为单目录 ≤ 7 业务文件的分层结构；用 `oxlint`（含 `oxlint-tsgolint` 类型感知）+ `oxfmt` + `knip` 替代重型 ESLint/Prettier/dependency-cruiser 组合；配 2 个极简跨平台 TS 门禁脚本（`scripts/floor-guard.ts`、`scripts/check-coverage.ts`）与 `gitleaks` / `osv-scanner`；最后落盘 `CONSTRAINTS.md`、`docs/rules/coding-standards.md`、同步 `rulesync` 并接入 GitHub Actions CI，对每条强制门禁做正/负向实测验收。
 
 ## Architecture Decisions
 
-- **新模块 `src/rulesync-channel.ts` 只放纯逻辑**：定位并修改 baton 条目（`setBatonRef`）、读取全局配置（`global`、`targets`）、探测 `~/.aiglobal`。不启动进程，便于表格测试。进程调用留在 `src/install.ts`，沿用现有的 `input.spawn` 注入方式。
-- **JSONC 定点修改用"等长掩码"**：先把原文中的注释和字符串内容替换成等长的占位字符，在掩码文本上做括号匹配、找键；再按相同下标在原文上替换 `ref` 的值或插入文本。原文其余字节不变。不引入 JSONC 解析库（spec Boundaries：新增依赖须先问）。
-- **渠道记录与主机记录共存于 `installed.json`**：`readInstalled` 的签名不变（返回 `hosts`），新增 `readChannel` / `writeChannel` 读写 `rulesync_source`。现有 `writeInstalled` 改为保留文件里已有的 `rulesync_source`，防止插件路径的写入把渠道记录冲掉。
-- **rulesync 分支在 `runInstall` 内部完成**：cli 层只负责解析参数和交互提问，把结果（`via`、`dir`、`syncCommand`）传给 `runInstall`。这样 JSON 输出、`--dry-run`、退出码都走现有的统一出口。
-- **同步命令用 `shell: true` 执行，超时 10 分钟，超时后杀掉进程组**：复用 `defaultSpawn` 和 `killGroup` 的现有逻辑，只把超时参数和 `cwd` 传进去。
-- **交互式流程里，渠道问题排在主机多选之前**：选择 rulesync 渠道后不再出现主机多选。`installedAgents` 为空，所以 install 之后不再推荐 `rules init`（用户本来就在用 rulesync）。
+- **构建产物自带 `dist/package.json` 解析 `#/*`**：根 `package.json` 声明 `"imports": { "#/*": "./src/*.ts", "#test/*": "./test/*.ts", "#scripts/*": "./scripts/*.ts" }`，构建步骤新增 `scripts/emit-dist-pkg.ts` 输出 `dist/package.json`（`{ "type": "module", "imports": { "#/*": "./*.js" } }`）。因为 `npm` 不支持 `publishConfig.imports`，且 CI 的 Node 20.17 `dist-floor` 直接跑 `node dist/cli.js`，此方案零构建插件、三平台与 `npm pack` 原生兼容。
+- **版本号读取统一收口到 `src/shared/version.ts`**：避免 `install.ts`、`report.ts` 迁入子目录后硬编码 `../package.json` 失效；`src/mcp.ts` 保留可注入 `packageJsonPath` 测试参数。
+- **分层边界由 `oxlint.config.ts` 原生承担，依赖与死代码由 `knip` 承担**：用 `oxlint` 的 `import/no-cycle` + `overrides` + `no-restricted-imports` 强制单向分层并禁用 `../`，无需额外引入 `dependency-cruiser`；用 `knip` 统一拦截幽灵依赖、冗余依赖和 AI 产生的未使用导出/死代码。
+- **仅 2 个跨平台 TS 门禁脚本，无 `.sh`**：`scripts/floor-guard.ts` 只兜底静态工具覆盖不到的 diff 行为（压制注释、`.skip`/`.only`、删测试、改弱 `CONSTRAINTS.md`、新增/改名非 `kebab-case` 文件）；`scripts/check-coverage.ts` 读取 Node 原生 `--experimental-test-coverage --test-reporter=lcov` 生成的 `.coverage/lcov.info` 校验变更行 ≥ 70% 与整体棘轮 ≥ 92.91%（容差 0.5%）。
+- **CI 安全扫描零费用策略**：`osv-scanner` 使用官方免费 `google/osv-scanner-action`（Apache 2.0）；`gitleaks` 在 Ubuntu job 中下载固定版本开源 MIT 二进制运行 `gitleaks dir . --redact --no-banner`，避开 `gitleaks/gitleaks-action` 对组织仓库的收费限制。
+- **存量例外最小化且带到期日**：仅在 `oxlint.config.ts` 留 2 条带注释临时 `overrides` 并登记在 `CONSTRAINTS.md`（到期 `2026-12-31`）：E1（4 个 adapter 存量 9 处 `any`）与 E2（`src/core/tasks.ts → #/adapters/cursor`）；不建 `.lint-debt.json` 债务系统。
 
 ## Dependency Graph
 
-```
-T1 rulesync-channel 纯函数（setBatonRef、读取配置）
- └── T2 install --via rulesync（非交互主路径）
-      ├── T3 从插件切换：自动卸载 + target 覆盖 warning
-      ├── T4 update 走 rulesync 渠道
-      └── T5 切回插件 + uninstall
-           └── T6 交互式探测与提问
-                └── T7 文档
-                     └── T8 本机实测（需你确认后执行）
+```text
+T1 路径与构建基础设施（imports、emit-dist-pkg、version、.gitignore）
+ └── T2 底层搬迁（shared/ + adapters/ + 对应测试）
+      └── T3 中层搬迁（git/ + rules/ + 对应测试）
+           └── T4 上层搬迁（core/ + install/ + test/cli/ + 入口收口）
+                │
+                ▼  [Checkpoint A: 目录分层 + #/ + dist 构建全通]
+                ├── T5 静态工具配置与全量格式化（oxlint、oxfmt、knip、gitleaks/osv 配置）
+                ├── T6 门禁脚本 1：scripts/floor-guard.ts + 单测
+                └── T7 门禁脚本 2：scripts/check-coverage.ts + 单测
+                     │
+                     ▼  [Checkpoint B: 全部静态检查与脚本单测绿灯]
+                     └── T8 规范文档与 rulesync 同步（CONSTRAINTS.md、coding-standards.md、project.md）
+                          └── T9 接入 npm scripts、.githooks/pre-commit 与 CI workflow
+                               └── T10 全套门禁正/负向端到端验收 + Spec 标记 implemented
+                                    ▼  [Checkpoint C: Complete]
 ```
 
-T3、T4、T5 都改 `src/install.ts` 的同一段代码，按顺序做，不并行。T7 的文档可以在 T2 定下参数后与 T3–T6 并行起草。
+## Parallelization Opportunities
+
+- **必须串行**：T1 → T2 → T3 → T4（文件搬迁与 import 路径存在强依赖，逐层迁移保证每步可编译可测试）；T8 → T9 → T10（CI 与脚本依赖文档基线和最终命令）。
+- **可并行**：通过 Checkpoint A 后，T6（`floor-guard.ts`）与 T7（`check-coverage.ts`）相互独立，可在 T5 完成后并行开发（或 T5 完成后与 T6/T7 依次快速落地）。
 
 ## Task List
 
-### Phase 1: 基础
-- [ ] Task 1: `src/rulesync-channel.ts` 纯函数和表格测试
+### Phase 1: 路径基础设施与分层目录迁移
+- [x] Task 1: 配置 `#/` subpath imports、`scripts/emit-dist-pkg.ts` 与 `src/shared/version.ts`
+- [x] Task 2: 迁入 `src/shared/` 与 `src/adapters/` 及镜像测试，切 `#/` 导入
+- [x] Task 3: 迁入 `src/git/` 与 `src/rules/` 及镜像测试，切 `#/` 导入
+- [x] Task 4: 迁入 `src/core/`、`src/install/` 与 `test/cli/`，收口全部 `#/` 导入
 
-### Phase 2: 非交互主路径
-- [ ] Task 2: `install --via rulesync` 主路径（参数、写 `ref`、同步、记录、JSON、dry-run）
+### Checkpoint A（Task 1–4 之后）
+- [x] `npm run typecheck`、`npm run build` 通过，生成 `dist/cli.js` 与 `dist/package.json`
+- [x] `node dist/cli.js version`、`node dist/cli.js agents`、`node --test test/cli/dist.test.ts` 通过
+- [x] `src/` 与 `test/` 全部目录 ≤ 7 个同级业务文件（测试夹具目录除外），业务与测试 import 中零 `../`
 
-### Checkpoint A（Task 1–2 之后）
-- [ ] `npm test` 通过，`npm run build` 成功
-- [ ] 注入 spawn 的测试里，`install --via rulesync` 跑通：文件里只有 `ref` 改变，同步命令在 `<dir>` 执行
-- [ ] 非交互、不带 `--via` 的 `--dry-run` 输出与改动前一致
-- [ ] 给你过一遍后再继续
+### Phase 2: 现代静态检查工具链与跨平台门禁脚本
+- [x] Task 5: 配置 `oxlint.config.ts`、`.oxfmtrc.json`、`knip.json`、`.gitleaks.toml`、`osv-scanner.toml` 并全量 `oxfmt` 格式化
+- [x] Task 6: 实现 `scripts/floor-guard.ts` 与 `test/scripts/floor-guard.test.ts`
+- [x] Task 7: 实现 `scripts/check-coverage.ts` 与 `test/scripts/check-coverage.test.ts`
 
-### Phase 3: 其余流程
-- [ ] Task 3: 从插件切换到 rulesync 时自动卸载插件，并对未覆盖的宿主给出 warning
-- [ ] Task 4: `update` 走 rulesync 渠道
-- [ ] Task 5: 切回插件渠道，以及 rulesync 渠道的 `uninstall`
+### Checkpoint B（Task 5–7 之后）
+- [x] `npx tsc --noEmit`、`npx oxlint --type-aware`、`npx oxfmt --check`、`npx knip` 全量退出 0
+- [x] `node --test test/scripts/floor-guard.test.ts test/scripts/check-coverage.test.ts` 全部通过
 
-### Checkpoint B（Task 3–5 之后）
-- [ ] `npm test` 通过
-- [ ] spec D6–D10 的每一条都有对应测试
+### Phase 3: 规范文档、多 CLI 同步、Hook 与 CI 集成
+- [x] Task 8: 编写 `CONSTRAINTS.md`、`docs/rules/coding-standards.md`，更新 `.rulesync/rules/project.md` 并执行 `rulesync generate`
+- [x] Task 9: 接线 `package.json` 三档 scripts、`.githooks/pre-commit` 与 `.github/workflows/ci.yml`
+- [x] Task 10: 全套门禁正/负向端到端实测验收，并更新 Spec 状态为 `implemented`
 
-### Phase 4: 交互与文档
-- [ ] Task 6: 交互式探测 `~/.aiglobal` 与提问
-- [ ] Task 7: 文档（`docs/reference.md`、`docs/reference.zh-CN.md`）
-
-### Checkpoint C（Task 6–7 之后）
-- [ ] `npm test`、`npm run build` 通过
-- [ ] TTY 下手动走一遍交互流程（临时 HOME，不碰真实配置）
-
-### Phase 5: 实测
-- [ ] Task 8: 本机实测（spec Success Criteria 2–4）。会改你的 `~/.aiglobal/rulesync.jsonc` 并卸载插件，执行前先问你
-
-### Checkpoint: Complete
-- [ ] spec Success Criteria 1–6 全部满足
-- [ ] spec 的 `Status:` 改为 `implemented`
+### Checkpoint C: Complete
+- [x] `SPEC-engineering-standards.md` 7 条 Success Criteria 全部满足
+- [x] `npm run check:fast` ≤ 10s、`npm run knip`、`osv-scanner`、`npm pack` 打包检查全部通过
+- [x] 每条强制门禁均有“故意违规失败 + 干净对照通过”的实测证据
 
 ## Risks and Mitigations
 
 | 风险 | 影响 | 应对 |
 |---|---|---|
-| JSONC 定点修改误伤注释、字符串，或把 baton 字样出现在注释里的情况误判为条目 | 高：会破坏用户的全局配置 | T1 最先做，用表格测试覆盖注释、尾逗号、字符串内的 `SpeculoAI/baton`、多个条目；T8 用真实配置的副本先比对 diff |
-| `stripJsonc` 不处理尾逗号，读取 `global`、`targets` 时 `JSON.parse` 失败 | 中 | T1 检查现有 `readRulesyncConfig` 的处理方式并复用；不支持时在掩码阶段去掉尾逗号，加测试 |
-| `writeInstalled` 的现有调用把 `rulesync_source` 冲掉 | 中：下次 update 会错走插件渠道 | T2 修改 `writeInstalled`，保留已有字段，并加测试 |
-| npm 装到的全局包与 PATH 上的 `baton` 不是同一个（volta、多个 prefix） | 中：钉的版本和宿主实际调用的 CLI 不一致 | 按 spec D5 取 PATH 上 `baton version` 的结果，宿主调用的就是它 |
-| 同步命令挂起或非常慢 | 中 | 10 分钟超时并杀进程组；失败时不卸插件，重跑幂等 |
-| Windows 上 `shell: true` 走 `cmd.exe` | 低 | 默认命令只用 `&&`，`cmd.exe` 支持；CI 用注入的 spawn 覆盖逻辑 |
-| 新参数 `--via`、`--rulesync-dir` 与现有 `--rulesync project\|global\|skip` 名字相近 | 低：用户混淆 | 帮助文本和文档写清两者区别 |
-
-## Open Questions
-
-无。Task 8 执行前会单独问你。
+| `test/core/lifecycle.test.ts` 复制 `src/` 到临时目录后找不到 `package.json` 的 `imports` 映射 | 中：该用例报 `ERR_PACKAGE_IMPORT_NOT_DEFINED` | Task 4 中同步复制根 `package.json` 到临时 `s.home/package.json`，并立即运行该用例验证 |
+| `src/core/tasks.ts` 启动 `_supervise` 时相对 `import.meta.dirname` 找错 `cli` 路径 | 高：所有后台任务无法启动 | Task 4 显式改为 `path.resolve(import.meta.dirname, "..", ...)`，通过 `test/cli/dist.test.ts` 和 `test/core/lifecycle.test.ts` 验证 |
+| `oxlint-tsgolint` 或 `knip` 对 Node 24 / TS 7.0 `allowImportingTsExtensions` + `#/*` 解析出现误报 | 中：静态检查误拦 | Task 5 先在真代码上跑通 `oxlint --type-aware` 和 `knip`，如有配置适配当场调准，不绕过规则 |
+| 全量 `oxfmt` 格式化导致 `test/` 里的字面量多行字符串快照受影响 | 低 | Task 5 跑完 `oxfmt` 后立即跑测试验证无字符串语义变化 |
+| 现存 `test/install/install.test.ts:215` 依赖宿主机 `~/.baton/installed.json` 失败 | 低：本机测试出现 1 条已知失败 | 按 Spec Out of Scope 不顺手改业务测试；测试验收时使用隔离的临时 `BATON_HOME` 验证干净基线，并如实汇报 |
+| CI 中 `gitleaks` 二进制下载遇到网络/版本变更 | 低 | 固定版本号并校验 tarball 解压成功；若拉取失败直接让 CI 失败（不静默放行） |
