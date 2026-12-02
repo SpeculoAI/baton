@@ -344,7 +344,7 @@ Every command prints exactly one JSON object (except `tail`, `result`, `diff` an
 
 ```bash
 baton agents
-baton start --target <codex|claude|cursor|agy|kimi> [--prompt <text> | stdin] [--file <path>[:N[-M]]]... [--effort low|medium|high|ultra]
+baton start --target <codex|claude|cursor|agy|kimi> [--prompt <text> | stdin] [--file <path>[:N[-M]]]... [--effort low|medium|high|xhigh|ultra]
             [--model <id>] [--idle-timeout <s>] [--max-duration <s>] [--cwd <dir>]
             [--scope <glob> ...] [--scope-on-violation warn|fail]
             [--mode readonly|write] [--allow-weak] [--isolate] [--allow-dirty]
@@ -368,8 +368,8 @@ baton report [id] [--title <t>] [--body <text>] [--label <name>]... [--submit]  
 baton mcp                            # start the MCP server (stdio)
 ```
 
-- `--effort` maps to each CLI's native flag: Codex `-c model_reasoning_effort=...`; Claude/Agy `--effort` (`ultra` becomes `max`). Cursor has no separate effort setting (`cursor-agent` rejects `<id>[effort=...]`), so `--target cursor --effort` fails at `start`; pick a model id that embeds the tier instead (`cursor-agent --list-models`, e.g. `gpt-5.3-codex-high`). Kimi rejects `--effort` at `start` as well; it is not ignored.
-- `--model <id>` (Cursor, Codex, Claude, Agy and Kimi): sets the requested model, stored on the task and kept across `reply`. Codex gets `-m <id>` on both `exec` and `exec resume` (combines with `--effort`). Claude gets `--model <id>` on every turn, because `--resume` alone falls back to the default model; aliases such as `sonnet` / `opus` pass through unchanged, and it combines with `--effort`. Agy accepts `--model` on a new session and on resume, and it combines with `--effort`. Cursor passes the id unchanged as `--model <id>`; combining it with `--effort` errors. Kimi passes `-m <id>`; combining it with `--effort` errors. `status` shows `model` (requested) and `model_argv` (passed to the CLI). That is not a provider-confirmed “actual model”.
+- `--effort` (`low|medium|high|xhigh|ultra`) maps to each CLI's native flag and is kept across `reply`: Codex `-c model_reasoning_effort=...`; Claude/Agy `--effort` (`ultra` maps to `max`, others pass through including `xhigh`). Cursor has no separate effort setting (`cursor-agent` rejects `<id>[effort=...]`), so `--target cursor --effort` fails at `start`; pick a model id that embeds the tier instead (`cursor-agent --list-models`, e.g. `gpt-5.3-codex-high`). Kimi rejects `--effort` at `start` as well; it is not ignored.
+- `--model <id>` (Cursor, Codex, Claude, Agy and Kimi): sets the requested model, stored on the task and kept across `reply`. Codex gets `-m <id>` on both `exec` and `exec resume` (combines with `--effort`). Claude gets `--model <id>` on every turn, because `--resume` alone falls back to the default model; aliases such as `sonnet` / `opus` pass through unchanged, and it combines with `--effort`. Agy accepts `--model` on a new session and on resume (run `agy models` to list ids); most Agy model ids embed a tier suffix (e.g. `gemini-4-carbon-high`), and Agy rejects conflicting `--model` and `--effort` combinations, so pass one or keep them consistent. Cursor passes the id unchanged as `--model <id>`; combining it with `--effort` errors. Kimi passes `-m <id>`; combining it with `--effort` errors. `status` shows `model` (requested) and `model_argv` (passed to the CLI). That is not a provider-confirmed “actual model”.
 - `--idle-timeout` defaults to 600: the job stops only after that many seconds without a single output byte. `--max-duration` is unlimited by default. Both apply per turn and restart on `reply`.
 - **`--mode readonly|write` (default `write`):** maps to each CLI's read-only path (Codex `--sandbox read-only`, Claude `--permission-mode plan`, Cursor `--mode ask`, Agy `--mode plan`). Stored on the task and kept across `reply`. Baton takes a new Git baseline at the start of each turn (`start` and `reply`). Net changes against that baseline turn `success` into `readonly_violation` and are listed by path in `readonly_violations`. Readonly tasks share the working tree because `--isolate` is unavailable, so host edits in that tree during the turn also count. Targets with no mapping fail unless `--allow-weak` is set. **Breaking note:** new terminal status `readonly_violation`.
   - **macOS + Codex readonly:** Codex's own Seatbelt sandbox blocks `/tmp`, so Apple's `/usr/bin/git` shim prints `couldn't create cache file '/tmp/xcrun_db-…' (errno=Operation not permitted)` and spends ~2 s per call re-resolving the toolchain. The git command still exits 0 with correct output. Baton cannot change Codex's sandbox profile; to avoid the noise, make sure the worker's PATH finds a real git first (Homebrew `/opt/homebrew/bin/git`, or the directory of `xcrun -f git`).
@@ -514,6 +514,7 @@ baton reply <id> --as human --prompt "A"
 - Pass `--scope-on-violation warn|fail` to set the policy. A policy-only reply requires an existing scope and keeps its baseline. If you replace the scope and omit the policy, Baton keeps the previous policy or defaults to `warn`.
 - Pass `--check "<cmd>"` to replace the acceptance command. An empty or whitespace-only value clears it. Changes to scope, policy, and check apply from the next turn onward.
 - Pass `--model <id>` to override the model for future turns (`cursor`, `codex`, `claude`, `agy`, or `kimi`). An empty or whitespace-only value clears the override back to the CLI default.
+- Pass `--effort <low|medium|high|xhigh|ultra>` to override reasoning effort for future turns (`codex`, `claude`, or `agy`; `ultra` maps to `max` on `claude` and `agy`). Pass an empty string (`""`) to clear the override back to the CLI default.
 - Each turn's author, input, effective `model` / `model_source`, and result are stored in `turns/<n>.json`.
 
 After `quota_exceeded` or an unexpected supervisor exit, wait for quota to reset or restore the environment, then run `baton reply <id> --prompt "继续"` if the task has a session. Baton resumes the original conversation and reuses the original worktree for an `--isolate` task. Once the task finishes successfully, run `baton apply <id>` to bring the work back. A task already recorded as `failed` by an older Baton release lacks the failure reason required for this recovery.
@@ -531,7 +532,7 @@ MCP is a thin shell over the same logic. It keeps no task state, so restarting M
 | `task_result` | `result` (`task_id`, `turn`; returns JSON with `final_message`) |
 | `task_diff` | `diff` (`task_id`, `stat`; returns `{ task_id, diff }`) |
 | `task_apply` | `apply` (`task_id`, `remove`, `message`) |
-| `task_reply` | `reply` (`task_id`, `prompt`, `as`, `files`, `scope`, `scope_on_violation`, `check`) |
+| `task_reply` | `reply` (`task_id`, `prompt`, `as`, `files`, `scope`, `scope_on_violation`, `check`, `model`, `reasoning_effort`) |
 | `task_cancel` | `cancel` |
 | `task_list` | `ls` (`all`, `cwd`) |
 

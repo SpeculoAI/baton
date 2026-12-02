@@ -9,6 +9,7 @@ import {
   AuthorSchema,
   EffortSchema,
   FilesSchema,
+  ReplyEffortSchema,
   RulesModeSchema,
   ScopeOnViolationSchema,
   TargetSchema,
@@ -100,7 +101,9 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
         target_agent: TargetSchema,
         prompt: z.string(),
         files: FILES_SCHEMA,
-        reasoning_effort: EffortSchema.optional().describe(`Reasoning effort (${effortTargets}).`),
+        reasoning_effort: EffortSchema.optional().describe(
+          `Reasoning effort (${effortTargets}; ultra maps to max on claude and agy).`,
+        ),
         model: z
           .string()
           .optional()
@@ -282,6 +285,9 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
           .describe(
             `Override the model for future turns (${modelTargets}). Pass an empty string to clear it.`,
           ),
+        reasoning_effort: ReplyEffortSchema.optional().describe(
+          `Override reasoning effort for future turns (${effortTargets}; ultra maps to max on claude and agy). Pass an empty string to clear it.`,
+        ),
       },
     },
     (args) =>
@@ -291,6 +297,7 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
           scopeOnViolation: args.scope_on_violation,
           check: args.check,
           model: args.model,
+          effort: args.reasoning_effort,
         }),
       ),
   );

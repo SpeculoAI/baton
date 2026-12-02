@@ -344,7 +344,7 @@ baton agents
 
 ```bash
 baton agents
-baton start --target <codex|claude|cursor|agy|kimi> [--prompt <text> | stdin] [--file <path>[:N[-M]]]... [--effort low|medium|high|ultra]
+baton start --target <codex|claude|cursor|agy|kimi> [--prompt <text> | stdin] [--file <path>[:N[-M]]]... [--effort low|medium|high|xhigh|ultra]
             [--model <id>] [--idle-timeout <秒>] [--max-duration <秒>] [--cwd <dir>]
             [--scope <glob> ...] [--scope-on-violation warn|fail]
             [--mode readonly|write] [--allow-weak] [--isolate] [--allow-dirty]
@@ -368,8 +368,8 @@ baton report [id] [--title <t>] [--body <text>] [--label <name>]... [--submit]  
 baton mcp                             # 启动 MCP 服务（stdio）
 ```
 
-- `--effort` 映射到各家原生参数：Codex `-c model_reasoning_effort=...`；Claude/Agy `--effort`（`ultra` 映射为 `max`）。Cursor 没有独立的 effort 参数（`cursor-agent` 拒绝 `<id>[effort=...]`），`--target cursor --effort` 会在 `start` 时直接报错；请改选名称自带档位的模型（`cursor-agent --list-models`，如 `gpt-5.3-codex-high`）。Kimi 同样在 `start` 时拒绝 `--effort`，不会忽略。
-- `--model <id>`（Cursor、Codex、Claude、Agy 与 Kimi）：按任务指定模型，写入 meta，`reply` 延续。Codex 在 `exec` 和 `exec resume` 上都传 `-m <id>`（可与 `--effort` 同用）。Claude 每一轮都传 `--model <id>`，因为只带 `--resume` 会回落到默认模型；`sonnet` / `opus` 等别名原样传入，可与 `--effort` 同用。Agy 在新会话和 resume 上都接受 `--model`，也可与 `--effort` 同用。Cursor 原样传 `--model <id>`；与 `--effort` 同时使用会报错。Kimi 传 `-m <id>`；与 `--effort` 同时使用会报错。`status` 含 `model`（请求）与 `model_argv`（传给 CLI 的参数）；这不是 provider 确认的“实际模型”。
+- `--effort`（`low|medium|high|xhigh|ultra`）映射到各家原生参数并在 `reply` 延续：Codex `-c model_reasoning_effort=...`；Claude/Agy `--effort`（`ultra` 映射为 `max`，其余原样传入含 `xhigh`）。Cursor 没有独立的 effort 参数（`cursor-agent` 拒绝 `<id>[effort=...]`），`--target cursor --effort` 会在 `start` 时直接报错；请改选名称自带档位的模型（`cursor-agent --list-models`，如 `gpt-5.3-codex-high`）。Kimi 同样在 `start` 时拒绝 `--effort`，不会忽略。
+- `--model <id>`（Cursor、Codex、Claude、Agy 与 Kimi）：按任务指定模型，写入 meta，`reply` 延续。Codex 在 `exec` 和 `exec resume` 上都传 `-m <id>`（可与 `--effort` 同用）。Claude 每一轮都传 `--model <id>`，因为只带 `--resume` 会回落到默认模型；`sonnet` / `opus` 等别名原样传入，可与 `--effort` 同用。Agy 在新会话和 resume 上都接受 `--model`（用 `agy models` 查看可用 ID）；Agy 大多数模型名已内嵌档位后缀（如 `gemini-4-carbon-high`），若同时传 `--model` 与 `--effort` 且档位冲突，Agy 会直接报错拒绝，只传其一或保持一致即可。Cursor 原样传 `--model <id>`；与 `--effort` 同时使用会报错。Kimi 传 `-m <id>`；与 `--effort` 同时使用会报错。`status` 含 `model`（请求）与 `model_argv`（传给 CLI 的参数）；这不是 provider 确认的“实际模型”。
 - `--idle-timeout` 默认 600：连续这么久没有任何输出字节才停掉。`--max-duration` 默认不限。两者都按单轮计时，`reply` 开新一轮时重新计时。
 - **`--mode readonly|write`（默认 `write`）：** 映射到各家只读参数（Codex `--sandbox read-only`、Claude `--permission-mode plan`、Cursor `--mode ask`、Agy `--mode plan`）。写入 meta，`reply` 延续。Baton 在每轮开始时（`start` 和 `reply`）重新获取 Git 基线。若相对该基线存在净变更，`success` 会变为 `readonly_violation`，变更路径会记录在 `readonly_violations` 中。只读任务无法使用 `--isolate`，因此本轮执行期间宿主在同一工作树中的改动也会计入。无映射的目标默认拒绝，需显式 `--allow-weak`。**兼容性：** 新增终态 `readonly_violation`。
   - **macOS + Codex 只读：** Codex 自带的 Seatbelt 沙箱禁止写 `/tmp`，Apple 的 `/usr/bin/git` shim 会打印 `couldn't create cache file '/tmp/xcrun_db-…' (errno=Operation not permitted)`，且每次调用多花约 2 秒重新解析工具链。git 命令本身仍以 0 退出、输出正确。Baton 改不了 Codex 的沙箱规则；想去掉这些噪音，就让 worker 的 PATH 先找到真实的 git（Homebrew 的 `/opt/homebrew/bin/git`，或 `xcrun -f git` 所在目录）。
@@ -514,6 +514,7 @@ baton reply <id> --as human --prompt "选 A"
 - 传入 `--scope-on-violation warn|fail` 可更改越界策略。只改策略时，任务必须已有范围，原基线继续使用。替换范围时若省略策略，则沿用原策略，未设置过时默认为 `warn`。
 - 传入 `--check "<cmd>"` 可替换验收命令。空字符串或纯空白会清除它。范围、策略和验收命令的更新从下一轮起持续生效。
 - 传入 `--model <id>` 可为后续轮次切换模型（`cursor`、`codex`、`claude`、`agy`、`kimi`）；传空字符串或纯空白清除覆盖，回到 CLI 默认配置。
+- 传入 `--effort <low|medium|high|xhigh|ultra>` 可为后续轮次切换思考档位（`codex`、`claude`、`agy`；`claude`/`agy` 上 `ultra` 映射为 `max`）；传空字符串（`""`）清除覆盖，回到 CLI 默认配置。
 - 每一轮的作者、输入、实际生效 `model` / `model_source` 和结果都记在 `turns/<n>.json`，事后可回看。
 
 遇到 `quota_exceeded` 或 supervisor 意外退出，等额度重置或运行环境恢复后，有会话的任务可运行 `baton reply <id> --prompt "继续"`。Baton 会在原会话继续，`--isolate` 任务也会复用原 worktree。任务成功后，照常用 `baton apply <id>` 收回隔离任务的改动。旧版 Baton 已记录为 `failed` 的任务缺少此流程所需的失败原因标记。
@@ -531,7 +532,7 @@ MCP 是同一套逻辑的薄壳，进程里不存任何任务状态，重启 MCP
 | `task_result` | `result`（参数 `task_id`、`turn`；返回含 `final_message` 的 JSON） |
 | `task_diff` | `diff`（参数 `task_id`、`stat`；返回 `{ task_id, diff }`） |
 | `task_apply` | `apply`（参数 `task_id`、`remove`、`message`） |
-| `task_reply` | `reply`（参数 `task_id`、`prompt`、`as`、`files`、`scope`、`scope_on_violation`、`check`） |
+| `task_reply` | `reply`（参数 `task_id`、`prompt`、`as`、`files`、`scope`、`scope_on_violation`、`check`、`model`、`reasoning_effort`） |
 | `task_cancel` | `cancel` |
 | `task_list` | `ls`（参数 `all`、`cwd`） |
 

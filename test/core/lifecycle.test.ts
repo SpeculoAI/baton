@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { parseQuotaResetAt } from "#src/core/supervisor";
 import type { TaskMeta } from "#src/types";
 import { sandbox, exec, cli, sleep, fakeBin } from "#test/helpers";
 
@@ -1113,4 +1114,147 @@ test("reply resumes model_unavailable (with --model) and pre_work_failed, while 
       return true;
     },
   );
+});
+
+test("parseQuotaResetAt converts relative reset durations into ISO timestamps", () => {
+  const base = Date.parse("2026-12-02T10:00:00.000Z");
+  assert.equal(
+    parseQuotaResetAt("Individual quota reached. Resets in 2h56m52s.", base),
+    "2026-12-02T12:56:52.000Z",
+  );
+  assert.equal(parseQuotaResetAt("Resets in 1d 30m", base), "2026-12-03T10:30:00.000Z");
+  assert.equal(parseQuotaResetAt("No reset time here", base), undefined);
+  assert.equal(parseQuotaResetAt("Resets in 0s", base), undefined);
+});
+
+test("agy exit 0 with AGY_ERROR 429 RESOURCE_EXHAUSTED is marked quota_exceeded with reset timestamp", async (t) => {
+  const s = sandbox(t);
+  const bin = path.join(s.home, "bin");
+  fakeBin(
+    bin,
+    "agy",
+    `
+    import fs from "node:fs";
+    process.stdout.write(fs.readFileSync(process.env.FAKE_FIXTURE));
+    process.stderr.write(process.env.FAKE_STDERR || "");
+    process.exitCode = Number(process.env.FAKE_EXIT || "0");
+  `,
+  );
+  s.env.PATH = [bin, s.env.PATH].join(path.delimiter);
+  fs.writeFileSync(
+    s.fixture,
+    `${JSON.stringify({ event: "init", conversation_id: "agy-conv-429" })}\n`,
+  );
+  s.env.FAKE_STDERR = [
+    "error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h56m52s. (response may be truncated)",
+    `AGY_ERROR: ${JSON.stringify({
+      short_error: "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 2h56m52s.",
+      status: "RESOURCE_EXHAUSTED",
+      error_code: 429,
+      code_kind: "http",
+      retryable: true,
+    })}`,
+  ].join("\n");
+  s.env.FAKE_EXIT = "0";
+
+  const beforeMs = Date.now();
+  const started = await s.run("start", "--target", "agy", "--prompt", "work");
+  const waited = await s.run("wait", started.task_id, "--until-done");
+  const inspected = await s.run("status", started.task_id);
+  assert.equal(waited.status, "quota_exceeded");
+  assert.equal(inspected.status, "quota_exceeded");
+  assert.match(inspected.summary ?? "", /RESOURCE_EXHAUSTED/);
+  assert.ok(inspected.quota_resets_at, "quota_resets_at should be recorded");
+  const deltaMs = Date.parse(inspected.quota_resets_at) - beforeMs;
+  const expectedMs = (2 * 3600 + 56 * 60 + 52) * 1000;
+  assert.ok(deltaMs >= expectedMs - 5000 && deltaMs <= expectedMs + 30_000);
+  assert.match(inspected.hint ?? "", new RegExp(inspected.quota_resets_at));
+
+  await assert.rejects(s.run("result", started.task_id), (err: { stdout: string }) => {
+    const body = JSON.parse(err.stdout);
+    assert.match(body.summary, /ended with status quota_exceeded/);
+    return true;
+  });
+
+  // Reply after quota resets clears quota_resets_at and completes normally, even if the message mentions quota.
+  s.env.FAKE_STDERR = "";
+  fs.writeFileSync(
+    s.fixture,
+    [
+      JSON.stringify({ event: "init", conversation_id: "agy-conv-429" }),
+      JSON.stringify({
+        event: "result",
+        result: { status: "SUCCESS", response: "Fixed quota exceeded handling." },
+      }),
+    ].join("\n") + "\n",
+  );
+  await s.run("reply", started.task_id, "--prompt", "continue");
+  const done2 = await s.until(started.task_id, (m) => m.turn === 2 && m.status !== "running");
+  assert.equal(done2.status, "success");
+  assert.equal(done2.quota_resets_at, undefined);
+});
+
+test("agy model_unavailable hints agy models and reply --effort switches to xhigh or clears to default", async (t) => {
+  const s = sandbox(t);
+  const bin = path.join(s.home, "bin");
+  const argsFile = path.join(s.home, "agy-args.txt");
+  fakeBin(
+    bin,
+    "agy",
+    `
+    import fs from "node:fs";
+    if (process.env.FAKE_ARGS_FILE) fs.writeFileSync(process.env.FAKE_ARGS_FILE, process.argv.slice(2).join("\\n") + "\\n");
+    process.stdout.write(fs.readFileSync(process.env.FAKE_FIXTURE));
+    process.stderr.write(process.env.FAKE_STDERR || "");
+    process.exitCode = Number(process.env.FAKE_EXIT || "0");
+  `,
+  );
+  s.env.PATH = [bin, s.env.PATH].join(path.delimiter);
+  s.env.FAKE_ARGS_FILE = argsFile;
+
+  // Invalid model -> model_unavailable with agy models hint.
+  fs.writeFileSync(
+    s.fixture,
+    `${JSON.stringify({
+      event: "result",
+      result: {
+        status: "ERROR",
+        error: 'invalid model selection (--model "carbon"): model carbon is not recognized',
+      },
+    })}\n`,
+  );
+  s.env.FAKE_EXIT = "1";
+  const bad = await s.run("start", "--target", "agy", "--model", "carbon", "--prompt", "hi");
+  const badDone = await s.until(bad.task_id);
+  assert.equal(badDone.status, "failed");
+  assert.equal(badDone.failure_reason, "model_unavailable");
+  assert.match(badDone.hint ?? "", /agy models/);
+
+  // Turn 1: medium -> Turn 2: reply --effort xhigh -> Turn 3: reply --effort "" (cleared).
+  s.env.FAKE_EXIT = "0";
+  fs.writeFileSync(
+    s.fixture,
+    [
+      JSON.stringify({ event: "init", conversation_id: "agy-conv-effort" }),
+      JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "ok" } }),
+    ].join("\n") + "\n",
+  );
+  const started = await s.run("start", "--target", "agy", "--effort", "medium", "--prompt", "t1");
+  const t1 = await s.until(started.task_id);
+  assert.equal(t1.status, "success");
+  assert.equal(t1.reasoning_effort, "medium");
+
+  await s.run("reply", started.task_id, "--prompt", "t2", "--effort", "xhigh");
+  const t2 = await s.until(started.task_id, (m) => m.turn === 2 && m.status !== "running");
+  assert.equal(t2.status, "success");
+  assert.equal(t2.reasoning_effort, "xhigh");
+  const argv2 = fs.readFileSync(argsFile, "utf8").trimEnd().split("\n");
+  assert.equal(argv2[argv2.indexOf("--effort") + 1], "xhigh");
+
+  await s.run("reply", started.task_id, "--prompt", "t3", "--effort", "");
+  const t3 = await s.until(started.task_id, (m) => m.turn === 3 && m.status !== "running");
+  assert.equal(t3.status, "success");
+  assert.equal(t3.reasoning_effort, undefined);
+  const argv3 = fs.readFileSync(argsFile, "utf8").trimEnd().split("\n");
+  assert.ok(!argv3.includes("--effort"), `unexpected --effort in ${argv3.join(" ")}`);
 });

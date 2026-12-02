@@ -82,6 +82,19 @@ test("field schemas reject invalid enums", () => {
     () => parseCommandInput(ViaChannelSchema, "npm"),
     /--via must be plugin or rulesync/,
   );
+  assert.equal(parseCommandInput(EffortSchema, "xhigh"), "xhigh");
+  assert.equal(
+    parseCommandInput(ReplyInputSchema, { taskId: "t", prompt: "go", effort: "xhigh" }).effort,
+    "xhigh",
+  );
+  assert.equal(
+    parseCommandInput(ReplyInputSchema, { taskId: "t", prompt: "go", effort: "" }).effort,
+    "",
+  );
+  assert.throws(
+    () => parseCommandInput(ReplyInputSchema, { taskId: "t", prompt: "go", effort: "turbo" }),
+    /Unknown effort/,
+  );
   assert.deepEqual(parseCommandInput(FilesSchema, ["a"]), ["a"]);
 });
 

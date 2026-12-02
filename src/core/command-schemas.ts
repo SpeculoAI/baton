@@ -5,7 +5,11 @@ import { ADAPTER_IDS } from "#src/types";
 export const TargetSchema = z.enum(ADAPTER_IDS, {
   error: (issue) => `Unknown target: ${String(issue.input)}`,
 });
-export const EffortSchema = z.enum(["low", "medium", "high", "ultra"], "Unknown effort.");
+export const EffortSchema = z.enum(["low", "medium", "high", "xhigh", "ultra"], "Unknown effort.");
+export const ReplyEffortSchema = z.enum(
+  ["low", "medium", "high", "xhigh", "ultra", ""],
+  "Unknown effort.",
+);
 export const TaskModeSchema = z.enum(["readonly", "write"], "mode must be readonly or write.");
 export const ScopeOnViolationSchema = z.enum(
   ["warn", "fail"],
@@ -98,6 +102,7 @@ export const ReplyInputSchema = z
     scopeOnViolation: ScopeOnViolationSchema.optional(),
     check: z.string().optional(),
     model: z.string().optional(),
+    effort: ReplyEffortSchema.optional(),
   })
   .superRefine((value, ctx) => {
     if (!value.prompt.trim()) ctx.addIssue("prompt is missing.");

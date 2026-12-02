@@ -37,7 +37,13 @@ import {
   lockTask,
 } from "./store.ts";
 const CHECK_TAIL = 4000;
-const QUOTA_PHRASES = ["usage limit", "quota exceeded", "rate limit"];
+const QUOTA_PHRASES = [
+  "usage limit",
+  "quota exceeded",
+  "quota reached",
+  "rate limit",
+  "resource_exhausted",
+];
 const MODEL_UNAVAILABLE_PATTERNS = [
   /model\b[^\n]{0,80}\bnot supported/i,
   /not supported when using codex/i,
@@ -45,6 +51,7 @@ const MODEL_UNAVAILABLE_PATTERNS = [
   /cannot use this model/i,
   /\b(?:unknown|unsupported|invalid)\s+model\b(?!\s+(?:context|format|type|config|configuration|file|path|weights?|parameters?|options?)\b)/i,
   /\bmodel\s+(?:id\s+|name\s+)?(?:['"`][^'"`\n]+['"`]\s+)?not found\b/i,
+  /\bmodel\b[^\n]{0,80}\bis not recognized\b/i,
   /\bno such model\b/i,
 ];
 
@@ -78,6 +85,44 @@ function terminalReason(text: string) {
 function isQuotaFailure(text: string) {
   const hay = String(text || "").toLowerCase();
   return QUOTA_PHRASES.some((phrase) => hay.includes(phrase));
+}
+
+function extractStructuredQuotaError(text: string): string | null {
+  for (const rawLine of String(text || "")
+    .split(/\r?\n/)
+    .reverse()) {
+    const idx = rawLine.indexOf("{");
+    if (idx < 0) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawLine.slice(idx));
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const record = parsed as Record<string, unknown>;
+    const is429 = record.error_code === 429 || record.status === "RESOURCE_EXHAUSTED";
+    if (!is429) continue;
+    const msg =
+      typeof record.short_error === "string" && record.short_error.trim()
+        ? record.short_error.trim()
+        : rawLine.trim();
+    return msg;
+  }
+  return null;
+}
+
+const RESET_UNIT_SECONDS: Record<string, number> = { d: 86_400, h: 3600, m: 60, s: 1 };
+
+export function parseQuotaResetAt(text: string, nowMs = Date.now()): string | undefined {
+  const match = /\bresets?\s+in\s+((?:\d+\s*[dhms]\s*)+)/i.exec(String(text || ""));
+  if (!match) return undefined;
+  let seconds = 0;
+  for (const part of match[1].matchAll(/(\d+)\s*([dhms])/gi)) {
+    seconds += Number(part[1]) * RESET_UNIT_SECONDS[part[2].toLowerCase()];
+  }
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return new Date(nowMs + seconds * 1000).toISOString();
 }
 
 function isModelUnavailable(text: string) {
@@ -366,19 +411,26 @@ export async function supervise(id: string): Promise<void> {
   let final: TaskStatus = "failed";
   let summary = terminalError || terminalReason(raw) || withoutHtml(stderr) || withoutHtml(stdout);
   const stoppedBy = stopReason();
+  const structuredQuota = extractStructuredQuotaError(stderr);
   if (stoppedBy) {
     final = stoppedBy === "cancelled" ? "cancelled" : "timed_out";
     summary = stoppedBy === "cancelled" ? "Cancelled." : `Timed out: ${stoppedBy}.`;
-  } else if (code !== 0 && isQuotaFailure(terminalError)) {
+  } else if (isQuotaFailure(terminalError)) {
     final = "quota_exceeded";
     summary = terminalError;
   } else if (code !== 0 && adapter.isAuthFailure(terminalError)) {
     final = "not_authenticated";
     summary = terminalError;
+  } else if (structuredQuota) {
+    final = "quota_exceeded";
+    summary = structuredQuota;
   } else if (code !== 0 && isQuotaFailure(raw)) {
     final = "quota_exceeded";
     const quotaLine = lastMatchingLine(raw, isQuotaFailure);
     summary = terminalReason(quotaLine) || quotaLine;
+  } else if (code === 0 && !message.trim() && isQuotaFailure(stderr)) {
+    final = "quota_exceeded";
+    summary = lastMatchingLine(stderr, isQuotaFailure);
   } else if (code !== 0 && adapter.isAuthFailure(raw)) {
     final = "not_authenticated";
     summary =
@@ -403,17 +455,24 @@ export async function supervise(id: string): Promise<void> {
     summary = marker?.kind === "result" ? marker.summary : message || stdout;
   }
   if (final === "quota_exceeded") {
+    const resetsAt = parseQuotaResetAt(`${summary}\n${stderr}`);
+    if (resetsAt) meta.quota_resets_at = resetsAt;
+    const resetNote = resetsAt ? ` (resets at ${resetsAt})` : "";
     meta.hint = meta.session_id
-      ? "Quota or rate limit reached; retry with reply after quota resets, or switch target."
-      : "Quota or rate limit reached; start a new task after quota resets, or switch target.";
+      ? `Quota or rate limit reached${resetNote}; retry with reply after quota resets, or switch target.`
+      : `Quota or rate limit reached${resetNote}; start a new task after quota resets, or switch target.`;
   } else if (final === "not_authenticated") {
     meta.hint = meta.session_id
       ? `CLI is not authenticated; log in to ${meta.target}, then resume with reply.`
       : `CLI is not authenticated; log in to ${meta.target}, then start a new task.`;
   } else if (meta.failure_reason === "model_unavailable") {
+    const listHint =
+      adapter.capabilities.model.support === "supported" && adapter.capabilities.model.listHint
+        ? ` (${adapter.capabilities.model.listHint})`
+        : "";
     meta.hint = meta.session_id
-      ? 'Model unavailable; retry with reply --model <id> (or --model "" for CLI default), or switch target.'
-      : "Model unavailable; start a new task with a different --model or --target.";
+      ? `Model unavailable${listHint}; retry with reply --model <id> (or --model "" for CLI default), or switch target.`
+      : `Model unavailable${listHint}; start a new task with a different --model or --target.`;
   }
   meta.summary = redact(summary).slice(-8192);
   meta.status = final;

@@ -44,7 +44,11 @@ function parse(line: string): any {
 export const agy: Adapter = {
   id: "agy",
   capabilities: {
-    model: { support: "supported", resolve: (value) => value.trim() },
+    model: {
+      support: "supported",
+      listHint: "run `agy models` to list available models",
+      resolve: (value) => value.trim(),
+    },
     effort: { support: "supported", resolve: effortArg },
     readonly: { support: "supported", resolve: () => "agent-enforced" },
     usage: { support: "supported", cumulative: true, normalize: normalizeUsage },
