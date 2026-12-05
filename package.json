@@ -52,9 +52,9 @@
     "@types/node": "^26.6.6",
     "@types/picomatch": "^4.0.3",
     "knip": "^6.50.0",
-    "oxfmt": "0.80.0",
+    "oxfmt": "0.81.0",
     "oxlint": "^1.96.0",
-    "oxlint-tsgolint": "7.0.2008",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "^7.0.2"
   }
 }
