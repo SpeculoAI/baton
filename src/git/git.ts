@@ -170,6 +170,78 @@ function untrackedInsertions(cwd: string, filePath: string) {
   }
 }
 
+function parseNumstat(stdout: string): {
+  files: number;
+  insertions: number;
+  deletions: number;
+} {
+  let files = 0;
+  let insertions = 0;
+  let deletions = 0;
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    const [ins, del] = line.split("\t");
+    files++;
+    if (ins && ins !== "-" && /^\d+$/.test(ins)) insertions += Number(ins);
+    if (del && del !== "-" && /^\d+$/.test(del)) deletions += Number(del);
+  }
+  return { files, insertions, deletions };
+}
+
+function headTreePaths(cwd: string, head: string): Set<string> {
+  const result = spawnSync(
+    "git",
+    ["-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", head],
+    { cwd, encoding: "utf8", timeout: 10_000 },
+  );
+  if (result.error || result.status !== 0) return new Set();
+  return new Set((result.stdout || "").split("\n").filter(Boolean));
+}
+
+function diffTrackedChunk(
+  cwd: string,
+  baseRef: string | null,
+  chunk: string[],
+): { files: number; insertions: number; deletions: number; stat: string } {
+  const baseArgs = baseRef ? [baseRef] : [];
+  const numstat = spawnSync(
+    "git",
+    ["-c", "core.quotepath=false", "diff", "--numstat", ...baseArgs, "--", ...chunk],
+    { cwd, encoding: "utf8", timeout: 5000 },
+  );
+  if (numstat.error || numstat.status !== 0) {
+    return { files: 0, insertions: 0, deletions: 0, stat: "" };
+  }
+  const counts = parseNumstat(numstat.stdout || "");
+  if (counts.files === 0) return { ...counts, stat: "" };
+  const statRes = spawnSync(
+    "git",
+    ["-c", "core.quotepath=false", "diff", "--stat", ...baseArgs, "--", ...chunk],
+    { cwd, encoding: "utf8", timeout: 5000 },
+  );
+  return { ...counts, stat: (statRes.stdout || "").trim() };
+}
+
+function diffTracked(
+  cwd: string,
+  baseRef: string | null,
+  tracked: string[],
+): { files: number; insertions: number; deletions: number; stat: string } {
+  const CHUNK_SIZE = 50;
+  let files = 0;
+  let insertions = 0;
+  let deletions = 0;
+  const stats: string[] = [];
+  for (let i = 0; i < tracked.length; i += CHUNK_SIZE) {
+    const part = diffTrackedChunk(cwd, baseRef, tracked.slice(i, i + CHUNK_SIZE));
+    files += part.files;
+    insertions += part.insertions;
+    deletions += part.deletions;
+    if (part.stat) stats.push(part.stat);
+  }
+  return { files, insertions, deletions, stat: stats.join("\n") };
+}
+
 export function gitChanges(
   cwd: string,
   beforeRaw: SnapshotInput,
@@ -178,56 +250,108 @@ export function gitChanges(
   const before = normalizeSnapshot(beforeRaw);
   const after = normalizeSnapshot(afterRaw);
   if (!before || !after) return undefined;
-  const paths = workingTreeChanged(before, after);
-  if (paths.length === 0) {
-    return { files_changed: 0, insertions: 0, deletions: 0, diff_stat: "" };
-  }
   const root = gitRepoRoot(cwd) ?? cwd;
+  const headChanged =
+    before.head && after.head && before.head !== after.head
+      ? { from: before.head, to: after.head }
+      : undefined;
+  let baselineUnavailable = false;
+  const candidateSet = new Set(workingTreeChanged(before, after));
+  if (headChanged) {
+    try {
+      for (const p of committedNames(root, headChanged.from, headChanged.to)) candidateSet.add(p);
+    } catch {
+      baselineUnavailable = true;
+    }
+  }
 
-  const untracked = [];
-  const tracked = [];
-  for (const filePath of paths) {
+  // Filter out pre-dirty files whose on-disk content stayed byte-identical (e.g. staged or committed verbatim).
+  const changedPaths: string[] = [];
+  const currentDigests = new Map<string, string | null>();
+  for (const filePath of candidateSet) {
+    const currentDigest = digestFile(root, filePath);
+    currentDigests.set(filePath, currentDigest);
+    if (
+      before.digests.has(filePath) &&
+      currentDigest !== null &&
+      currentDigest === before.digests.get(filePath)
+    ) {
+      continue;
+    }
+    changedPaths.push(filePath);
+  }
+
+  const headBanner = headChanged
+    ? baselineUnavailable
+      ? `HEAD moved ${headChanged.from.slice(0, 7)}..${headChanged.to.slice(0, 7)} (baseline commit unavailable)`
+      : `HEAD moved ${headChanged.from.slice(0, 7)}..${headChanged.to.slice(0, 7)} (includes commits made during this turn)`
+    : "";
+
+  if (changedPaths.length === 0) {
+    return {
+      files_changed: 0,
+      insertions: 0,
+      deletions: 0,
+      diff_stat: headBanner,
+      ...(headChanged ? { head_changed: headChanged } : {}),
+    };
+  }
+
+  const untrackedAdded: string[] = [];
+  const maybeUntrackedDeleted: string[] = [];
+  const tracked: string[] = [];
+  for (const filePath of changedPaths) {
     const afterLine = after.porcelain.get(filePath);
     const beforeLine = before.porcelain.get(filePath);
-    if (afterLine?.startsWith("??") || (!afterLine && beforeLine?.startsWith("??"))) {
-      untracked.push(filePath);
+    if (afterLine?.startsWith("??")) {
+      untrackedAdded.push(filePath);
+    } else if (
+      !afterLine &&
+      beforeLine?.startsWith("??") &&
+      currentDigests.get(filePath) === null
+    ) {
+      maybeUntrackedDeleted.push(filePath);
     } else {
       tracked.push(filePath);
     }
   }
 
-  let diffStat = "";
-  let insertions = 0;
-  let deletions = 0;
-  if (tracked.length) {
-    // shortcut: stop naming paths individually beyond 50; upgrade by switching to --raw and filtering.
-    const result = spawnSync("git", ["diff", "--stat", "--", ...tracked.slice(0, 50)], {
-      cwd: root,
-      encoding: "utf8",
-      timeout: 5000,
-    });
-    diffStat = (result.stdout || "").trim();
-    insertions = Number(diffStat.match(/(\d+) insertion/)?.[1] || 0);
-    deletions = Number(diffStat.match(/(\d+) deletion/)?.[1] || 0);
+  const afterHeadSet =
+    headChanged && maybeUntrackedDeleted.length > 0
+      ? headTreePaths(root, headChanged.to)
+      : new Set<string>();
+  const untrackedDeleted = maybeUntrackedDeleted.filter((filePath) => !afterHeadSet.has(filePath));
+
+  const baseRef = baselineUnavailable ? null : before.head;
+  const trackedDiff = tracked.length
+    ? diffTracked(root, baseRef, tracked)
+    : { files: 0, insertions: 0, deletions: 0, stat: "" };
+
+  let filesChanged = trackedDiff.files;
+  let insertions = trackedDiff.insertions;
+  const deletions = trackedDiff.deletions;
+  const statParts: string[] = [];
+  if (headBanner) statParts.push(headBanner);
+  if (trackedDiff.stat) statParts.push(trackedDiff.stat);
+
+  const extras: string[] = [];
+  for (const filePath of untrackedAdded) {
+    const added = untrackedInsertions(root, filePath);
+    filesChanged++;
+    insertions += added;
+    extras.push(`${filePath} | untracked +${added}`);
   }
-  if (untracked.length) {
-    const extras = [];
-    for (const filePath of untracked) {
-      if (after.porcelain.has(filePath)) {
-        const added = untrackedInsertions(root, filePath);
-        insertions += added;
-        extras.push(`${filePath} | untracked +${added}`);
-      } else {
-        extras.push(`${filePath} | untracked deleted`);
-      }
-    }
-    const extra = extras.join("\n");
-    diffStat = diffStat ? `${diffStat}\n${extra}` : extra;
+  for (const filePath of untrackedDeleted) {
+    filesChanged++;
+    extras.push(`${filePath} | untracked deleted`);
   }
+  if (extras.length) statParts.push(extras.join("\n"));
+
   return {
-    files_changed: paths.length,
+    files_changed: filesChanged,
     insertions,
     deletions,
-    diff_stat: diffStat,
+    diff_stat: statParts.join("\n"),
+    ...(headChanged ? { head_changed: headChanged } : {}),
   };
 }

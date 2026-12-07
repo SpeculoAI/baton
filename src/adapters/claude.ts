@@ -161,6 +161,7 @@ export const claude: Adapter = {
             stamp({
               type: "error",
               text: redact(String(obj.result ?? obj.subtype ?? "claude returned an error")),
+              terminal: true,
             }),
           ]
         : [];

@@ -87,29 +87,32 @@ function isQuotaFailure(text: string) {
   return QUOTA_PHRASES.some((phrase) => hay.includes(phrase));
 }
 
-function extractStructuredQuotaError(text: string): string | null {
-  for (const rawLine of String(text || "")
-    .split(/\r?\n/)
-    .reverse()) {
-    const idx = rawLine.indexOf("{");
-    if (idx < 0) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawLine.slice(idx));
-    } catch {
-      continue;
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-    const record = parsed as Record<string, unknown>;
-    const is429 = record.error_code === 429 || record.status === "RESOURCE_EXHAUSTED";
-    if (!is429) continue;
-    const msg =
-      typeof record.short_error === "string" && record.short_error.trim()
-        ? record.short_error.trim()
-        : rawLine.trim();
-    return msg;
-  }
-  return null;
+type TerminalErrorInfo = {
+  text: string;
+  code?: number;
+  status?: string;
+  retryable?: boolean;
+};
+
+function hasStructuredFields(info: TerminalErrorInfo): boolean {
+  return info.code !== undefined || info.status !== undefined || info.retryable !== undefined;
+}
+
+function mergeTerminalError(
+  prev: TerminalErrorInfo | null,
+  next: TerminalErrorInfo,
+): TerminalErrorInfo {
+  if (!prev) return next;
+  const preferNextText = hasStructuredFields(next) || !hasStructuredFields(prev);
+  const code = next.code ?? prev.code;
+  const status = next.status ?? prev.status;
+  const retryable = next.retryable ?? prev.retryable;
+  return {
+    text: preferNextText ? next.text : prev.text,
+    ...(code === undefined ? {} : { code }),
+    ...(status === undefined ? {} : { status }),
+    ...(retryable === undefined ? {} : { retryable }),
+  };
 }
 
 const RESET_UNIT_SECONDS: Record<string, number> = { d: 86_400, h: 3600, m: 60, s: 1 };
@@ -294,10 +297,10 @@ export async function supervise(id: string): Promise<void> {
   }
   const before = gitSnapshot(meta.cwd);
   const metricEvents: EventData[] = [];
-  let stdout = "";
   let rawStdout = "";
   let stderr = "";
-  let terminalError = "";
+  let lastErrorText = "";
+  const terminalErrorState: { current: TerminalErrorInfo | null } = { current: null };
   let message = "";
   let streamModel: string | null = null;
   let code: number | null = null;
@@ -354,8 +357,7 @@ export async function supervise(id: string): Promise<void> {
         lastByteAt = Date.now();
         fs.appendFileSync(file, chunk);
         // shortcut: Only the most recent 2MB is kept for interpretation; full output always stays in raw; extend parsing if markers must span windows.
-        if (stream === "stdout") stdout = (stdout + chunk.toString()).slice(-2_000_000);
-        else stderr = (stderr + chunk.toString()).slice(-2_000_000);
+        if (stream === "stderr") stderr = (stderr + chunk.toString()).slice(-2_000_000);
       });
       const reader = createInterface({ input: output, crlfDelay: Infinity });
       readerClosed.push(new Promise<void>((resolve) => reader.once("close", resolve)));
@@ -367,14 +369,26 @@ export async function supervise(id: string): Promise<void> {
             ? discovery.read(line)
             : null;
         if (modelFromLine) streamModel = modelFromLine;
-        const events = stream === "stdout" ? adapter.parseLine(line) : null;
+        const events =
+          stream === "stdout" ? adapter.parseLine(line) : (adapter.parseStderrLine?.(line) ?? null);
         if (events === null) {
           if (stream === "stdout") rawStdout = `${rawStdout}${line}\n`.slice(-2_000_000);
           emit({ type: "raw", stream, line });
         } else
           for (const event of events) {
             if (event.type === "message") message = event.text;
-            if (event.type === "error" && event.text.trim()) terminalError = event.text.trim();
+            if (event.type === "error" && event.text.trim()) {
+              const text = event.text.trim();
+              lastErrorText = text;
+              if (event.terminal) {
+                terminalErrorState.current = mergeTerminalError(terminalErrorState.current, {
+                  text,
+                  ...(event.code === undefined ? {} : { code: event.code }),
+                  ...(event.status === undefined ? {} : { status: event.status }),
+                  ...(event.retryable === undefined ? {} : { retryable: event.retryable }),
+                });
+              }
+            }
             if (event.type === "tool_call" || event.type === "usage") metricEvents.push(event);
             emit(event);
           }
@@ -407,23 +421,28 @@ export async function supervise(id: string): Promise<void> {
       fs.rmSync(spec.lastMessagePath, { force: true });
   }
   const raw = `${rawStdout}\n${stderr}`;
-  const marker = interpret(message || stdout);
+  const terminalErr = terminalErrorState.current;
+  const errText = terminalErr?.text || lastErrorText;
+  const isStructuredQuota =
+    terminalErr?.code === 429 || terminalErr?.status === "RESOURCE_EXHAUSTED";
+  const marker = interpret(message || rawStdout);
   let final: TaskStatus = "failed";
-  let summary = terminalError || terminalReason(raw) || withoutHtml(stderr) || withoutHtml(stdout);
+  let summary =
+    errText ||
+    terminalReason(raw) ||
+    withoutHtml(stderr) ||
+    withoutHtml(rawStdout) ||
+    (code !== 0 ? `CLI exited with code ${code ?? "unknown"}.` : "");
   const stoppedBy = stopReason();
-  const structuredQuota = extractStructuredQuotaError(stderr);
   if (stoppedBy) {
     final = stoppedBy === "cancelled" ? "cancelled" : "timed_out";
     summary = stoppedBy === "cancelled" ? "Cancelled." : `Timed out: ${stoppedBy}.`;
-  } else if (isQuotaFailure(terminalError)) {
+  } else if (isStructuredQuota || isQuotaFailure(errText)) {
     final = "quota_exceeded";
-    summary = terminalError;
-  } else if (code !== 0 && adapter.isAuthFailure(terminalError)) {
+    summary = errText;
+  } else if ((terminalErr || code !== 0) && adapter.isAuthFailure(errText)) {
     final = "not_authenticated";
-    summary = terminalError;
-  } else if (structuredQuota) {
-    final = "quota_exceeded";
-    summary = structuredQuota;
+    summary = errText;
   } else if (code !== 0 && isQuotaFailure(raw)) {
     final = "quota_exceeded";
     const quotaLine = lastMatchingLine(raw, isQuotaFailure);
@@ -437,22 +456,28 @@ export async function supervise(id: string): Promise<void> {
       lastMatchingLine(raw, (line) => adapter.isAuthFailure(line)) ||
       withoutHtml(stderr) ||
       withoutHtml(rawStdout);
-  } else if (code !== 0 && isModelUnavailable(terminalError)) {
+  } else if ((terminalErr || code !== 0) && isModelUnavailable(errText)) {
     final = "failed";
-    summary = terminalError;
+    summary = errText;
     meta.failure_reason = "model_unavailable";
   } else if (code !== 0 && isModelUnavailable(raw)) {
     final = "failed";
     const modelLine = lastMatchingLine(raw, isModelUnavailable);
     summary = terminalReason(modelLine) || modelLine || summary;
     meta.failure_reason = "model_unavailable";
+  } else if (terminalErr) {
+    final = "failed";
+    summary = terminalErr.text;
   } else if (marker?.kind === "decision") {
     final = "needs_input";
     meta.decision = { question: marker.question, options: marker.options };
     summary = marker.question;
   } else if (code === 0) {
     final = "success";
-    summary = marker?.kind === "result" ? marker.summary : message || stdout;
+    summary =
+      marker?.kind === "result"
+        ? marker.summary
+        : message || withoutHtml(rawStdout) || "Agent exited cleanly without a final message.";
   }
   if (final === "quota_exceeded") {
     const resetsAt = parseQuotaResetAt(`${summary}\n${stderr}`);
@@ -473,6 +498,17 @@ export async function supervise(id: string): Promise<void> {
     meta.hint = meta.session_id
       ? `Model unavailable${listHint}; retry with reply --model <id> (or --model "" for CLI default), or switch target.`
       : `Model unavailable${listHint}; start a new task with a different --model or --target.`;
+  }
+  if (final === "failed" && terminalErr?.retryable !== undefined) {
+    meta.retryable = terminalErr.retryable;
+    turn.retryable = terminalErr.retryable;
+    if (!meta.hint) {
+      meta.hint = terminalErr.retryable
+        ? meta.session_id
+          ? "Transient error (retryable); retry with reply or switch target."
+          : "Transient error (retryable); start a new task or switch target."
+        : "Error is not retryable; check the error details or switch target.";
+    }
   }
   meta.summary = redact(summary).slice(-8192);
   meta.status = final;
@@ -511,6 +547,7 @@ export async function supervise(id: string): Promise<void> {
   if (
     final === "failed" &&
     !meta.failure_reason &&
+    meta.retryable !== false &&
     !stopped &&
     meta.turn > 1 &&
     meta.session_id &&

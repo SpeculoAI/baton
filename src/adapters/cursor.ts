@@ -134,7 +134,11 @@ export const cursor: Adapter = {
     if (obj.type === "result") {
       // The assistant event already carries the final text.
       const errors = obj.is_error
-        ? event({ type: "error", text: redact(String(obj.result ?? "cursor returned an error")) })
+        ? event({
+            type: "error",
+            text: redact(String(obj.result ?? "cursor returned an error")),
+            terminal: true,
+          })
         : [];
       const usage = usageEvent(obj.usage, normalizeUsage);
       return usage ? [...errors, ...event(usage)] : errors;

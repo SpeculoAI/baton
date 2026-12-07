@@ -1258,3 +1258,203 @@ test("agy model_unavailable hints agy models and reply --effort switches to xhig
   const argv3 = fs.readFileSync(argsFile, "utf8").trimEnd().split("\n");
   assert.ok(!argv3.includes("--effort"), `unexpected --effort in ${argv3.join(" ")}`);
 });
+
+test("agy exit 0 with non-429 AGY_ERROR (400 FAILED_PRECONDITION) is failed with short_error and consistent result (issue #136)", async (t) => {
+  const s = sandbox(t);
+  const bin = path.join(s.home, "bin");
+  fakeBin(
+    bin,
+    "agy",
+    `
+    import fs from "node:fs";
+    process.stdout.write(fs.readFileSync(process.env.FAKE_FIXTURE));
+    process.stderr.write(process.env.FAKE_STDERR || "");
+    process.exitCode = Number(process.env.FAKE_EXIT || "0");
+  `,
+  );
+  s.env.PATH = [bin, s.env.PATH].join(path.delimiter);
+  fs.writeFileSync(
+    s.fixture,
+    [
+      JSON.stringify({ event: "init", conversation_id: "agy-conv-400" }),
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_type: "tool",
+          state: "ACTIVE",
+          tool_name: "read_file",
+          tool_info: { parameters: { Path: "src/dockerfile-problems.ts" } },
+        },
+      }),
+      JSON.stringify({
+        event: "result",
+        result: {
+          status: "ERROR",
+          finished_reason: "error",
+          error: "FAILED_PRECONDITION (code 400): User location is not supported for the API use.",
+        },
+      }),
+    ].join("\n") + "\n",
+  );
+  s.env.FAKE_STDERR = [
+    "error: FAILED_PRECONDITION (code 400): User location is not supported for the API use. (response may be truncated)",
+    `AGY_ERROR: ${JSON.stringify({
+      short_error:
+        "FAILED_PRECONDITION (code 400): User location is not supported for the API use.",
+      status: "INVALID_ARGUMENT",
+      error_code: 400,
+      code_kind: "http",
+      retryable: false,
+    })}`,
+  ].join("\n");
+  s.env.FAKE_EXIT = "0";
+
+  const started = await s.run("start", "--target", "agy", "--prompt", "build docker");
+  const waited = await s.run("wait", started.task_id, "--until-done");
+  const inspected = await s.run("status", started.task_id);
+  const listed = (await s.run("ls", "--all")) as { tasks: { task_id: string; status: string }[] };
+  const row = listed.tasks.find((item) => item.task_id === started.task_id);
+
+  assert.equal(waited.status, "failed");
+  assert.equal(inspected.status, "failed");
+  assert.equal(row?.status, "failed");
+  assert.equal(
+    inspected.summary,
+    "FAILED_PRECONDITION (code 400): User location is not supported for the API use.",
+  );
+  assert.doesNotMatch(inspected.summary ?? "", /step_update|conversation_id/);
+  assert.equal(inspected.retryable, false);
+  assert.match(inspected.hint ?? "", /not retryable/i);
+
+  await assert.rejects(s.run("result", started.task_id), (err: { stdout: string }) => {
+    const body = JSON.parse(err.stdout);
+    assert.match(body.summary, /ended with status failed/);
+    return true;
+  });
+
+  // Non-retryable post-work failure cannot be resumed blindly.
+  await assert.rejects(
+    s.run("reply", started.task_id, "--prompt", "retry"),
+    (err: { stdout: string }) => {
+      assert.equal(JSON.parse(err.stdout).summary, "Cannot continue a task in status failed.");
+      return true;
+    },
+  );
+});
+
+test("agy exit 0 with retryable 503 AGY_ERROR records retryable=true and reply resumes and clears it (issue #136)", async (t) => {
+  const s = sandbox(t);
+  const bin = path.join(s.home, "bin");
+  fakeBin(
+    bin,
+    "agy",
+    `
+    import fs from "node:fs";
+    process.stdout.write(fs.readFileSync(process.env.FAKE_FIXTURE));
+    process.stderr.write(process.env.FAKE_STDERR || "");
+    process.exitCode = Number(process.env.FAKE_EXIT || "0");
+  `,
+  );
+  s.env.PATH = [bin, s.env.PATH].join(path.delimiter);
+  fs.writeFileSync(
+    s.fixture,
+    [
+      JSON.stringify({ event: "init", conversation_id: "agy-conv-503" }),
+      JSON.stringify({
+        event: "result",
+        result: { status: "ERROR", finished_reason: "error", error: "upstream unavailable" },
+      }),
+    ].join("\n") + "\n",
+  );
+  s.env.FAKE_STDERR = `AGY_ERROR: ${JSON.stringify({
+    short_error: "UNAVAILABLE (code 503): Service temporarily unavailable.",
+    status: "UNAVAILABLE",
+    error_code: 503,
+    retryable: true,
+  })}\n`;
+  s.env.FAKE_EXIT = "0";
+
+  const started = await s.run("start", "--target", "agy", "--prompt", "work");
+  const done1 = await s.until(started.task_id);
+  assert.equal(done1.status, "failed");
+  assert.equal(done1.retryable, true);
+  assert.equal(done1.summary, "UNAVAILABLE (code 503): Service temporarily unavailable.");
+  assert.match(done1.hint ?? "", /reply/i);
+
+  // Resume with reply clears retryable and succeeds.
+  s.env.FAKE_STDERR = "";
+  fs.writeFileSync(
+    s.fixture,
+    [
+      JSON.stringify({ event: "init", conversation_id: "agy-conv-503" }),
+      JSON.stringify({
+        event: "result",
+        result: { status: "SUCCESS", response: "Recovered and finished." },
+      }),
+    ].join("\n") + "\n",
+  );
+  await s.run("reply", started.task_id, "--prompt", "continue");
+  const done2 = await s.until(started.task_id, (m) => m.turn === 2 && m.status !== "running");
+  assert.equal(done2.status, "success");
+  assert.equal(done2.retryable, undefined);
+});
+
+test("codex mid-turn non-terminal error warning followed by normal completion stays success", async (t) => {
+  const s = sandbox(t);
+  s.env.FAKE_EXIT = "0";
+  fs.writeFileSync(
+    s.fixture,
+    [
+      JSON.stringify({ type: "thread.started", thread_id: "thread-warn-ok" }),
+      JSON.stringify({ type: "error", message: "Reconnecting... 1/5" }),
+      JSON.stringify({
+        type: "item.completed",
+        item: { type: "error", message: "Transient warning" },
+      }),
+      JSON.stringify({
+        type: "item.completed",
+        item: { type: "agent_message", text: "BATON_RESULT\nsummary: all good\nBATON_END" },
+      }),
+      JSON.stringify({ type: "turn.completed" }),
+    ].join("\n") + "\n",
+  );
+  const started = await s.run("start", "--target", "codex", "--prompt", "hi");
+  const done = await s.until(started.task_id);
+  assert.equal(done.status, "success");
+  assert.equal(done.summary, "all good");
+});
+
+test("stream-json exit 0 without final message never dumps raw event stream into summary (issue #136)", async (t) => {
+  const s = sandbox(t);
+  const bin = path.join(s.home, "bin");
+  fakeBin(
+    bin,
+    "agy",
+    `
+    import fs from "node:fs";
+    process.stdout.write(fs.readFileSync(process.env.FAKE_FIXTURE));
+    process.exitCode = 0;
+  `,
+  );
+  s.env.PATH = [bin, s.env.PATH].join(path.delimiter);
+  fs.writeFileSync(
+    s.fixture,
+    [
+      JSON.stringify({ event: "init", conversation_id: "agy-conv-empty" }),
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_type: "tool",
+          state: "ACTIVE",
+          tool_name: "read_file",
+          tool_info: { parameters: { Path: "secret-layout.ts" } },
+        },
+      }),
+    ].join("\n") + "\n",
+  );
+  const started = await s.run("start", "--target", "agy", "--prompt", "hi");
+  const done = await s.until(started.task_id);
+  assert.equal(done.status, "success");
+  assert.doesNotMatch(done.summary ?? "", /step_update|conversation_id|secret-layout/);
+  assert.match(done.summary ?? "", /without a final message/i);
+});

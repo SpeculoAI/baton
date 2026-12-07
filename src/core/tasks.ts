@@ -701,7 +701,8 @@ export async function reply(
     if (meta.status === "running") return busy;
     const recoverableFailure =
       meta.status === "failed" &&
-      Boolean(meta.failure_reason && RECOVERABLE_FAILURES.has(meta.failure_reason));
+      (meta.retryable === true ||
+        Boolean(meta.failure_reason && RECOVERABLE_FAILURES.has(meta.failure_reason)));
     if (
       !recoverableFailure &&
       ![
@@ -738,6 +739,7 @@ export async function reply(
     delete next.decision;
     delete next.summary;
     delete next.failure_reason;
+    delete next.retryable;
     delete next.quota_resets_at;
     delete next.hint;
     delete next.warning;
