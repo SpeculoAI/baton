@@ -478,11 +478,11 @@ JSON 输出是稳定接口，后续版本只增加字段，已有字段的名称
 |---|---|
 | `running` | 还在跑，额外带 `liveness` 和 `quiet_for_s` |
 | `needs_input` | 子 CLI 停下来提问，`decision` 里有 `question` 和 `options` |
-| `success` | 本轮完成，带 `summary` 和本轮的 `git_changes`（warn 策略下仍可能有 `scope_violations`） |
+| `success` | 本轮完成，带 `summary` 和本轮的 `git_changes`（若本轮期间 `HEAD` 移动，附带 `head_changed: { from, to }`；warn 策略下仍可能有 `scope_violations`） |
 | `scope_violation` | `--scope-on-violation fail` 下越界；可 `reply` |
 | `readonly_violation` | `--mode readonly` 但工作区有净变更；可 `reply` |
 | `check_failed` | `--check` 命令失败或超时，见 `check`；可 `reply` |
-| `failed` / `timed_out` / `cancelled` | 终态，不能再 `reply` |
+| `failed` / `timed_out` / `cancelled` | 终态（带 `retryable: true` 或可恢复 `failure_reason` 的 `failed` 除外，可用 `reply` 续轮） |
 | `not_authenticated` | 目标 CLI 需要登录。重新登录后，有会话的任务可用 `reply` 继续。 |
 | `quota_exceeded` | 目标 CLI 的额度已用尽。额度恢复后，有会话的任务可用 `reply` 继续。 |
 | `not_installed` | `start` 时就返回，目标不在 `PATH` 里 |
@@ -509,7 +509,7 @@ baton reply <id> --as human --prompt "选 A"
 ```
 
 - 在原会话上开下一轮。`--as human` 表示这是人说的话；主 Agent 依据用户先前指示代答时用默认的 `--as host`。
-- `reply` 需要已有会话。可续轮的状态包括 `needs_input`、`success`、`scope_violation`、`readonly_violation`、`check_failed`、`quota_exceeded`、`not_authenticated`，以及带有 `failure_reason` 为 `"supervisor_exit"`、`"model_unavailable"` 或 `"pre_work_failed"` 的 `failed`。任务 `running` 时，`reply` 返回 `busy`。
+- `reply` 需要已有会话。可续轮的状态包括 `needs_input`、`success`、`scope_violation`、`readonly_violation`、`check_failed`、`quota_exceeded`、`not_authenticated`，以及带有 `retryable: true` 或 `failure_reason` 为 `"supervisor_exit"`、`"model_unavailable"`、`"pre_work_failed"` 的 `failed`。任务 `running` 时，`reply` 返回 `busy`。
 - 可重复传入 `--scope <glob>`，替换允许修改的路径，并将新范围加入下一轮提示词。Baton 在该轮开始前从任务的 Git 工作区重新取得范围基线。基线中已有的改动不计入新范围的越界检查。
 - 传入 `--scope-on-violation warn|fail` 可更改越界策略。只改策略时，任务必须已有范围，原基线继续使用。替换范围时若省略策略，则沿用原策略，未设置过时默认为 `warn`。
 - 传入 `--check "<cmd>"` 可替换验收命令。空字符串或纯空白会清除它。范围、策略和验收命令的更新从下一轮起持续生效。

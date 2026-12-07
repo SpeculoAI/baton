@@ -478,11 +478,11 @@ First-turn metrics come from `turns/1.json`. If it has no `activity`, Baton repl
 |---|---|
 | `running` | Still working; includes `liveness` and `quiet_for_s` |
 | `needs_input` | The worker asked a question; `decision` holds `question` and `options` |
-| `success` | Turn finished; includes `summary` and this turn's `git_changes` (still check `scope_violations` under warn) |
+| `success` | Turn finished; includes `summary` and this turn's `git_changes` (includes `head_changed: { from, to }` when `HEAD` moved during the turn; still check `scope_violations` under warn) |
 | `scope_violation` | Out-of-scope edits under `--scope-on-violation fail`; `reply` allowed |
 | `readonly_violation` | `--mode readonly` but the tree changed; `reply` allowed |
 | `check_failed` | The `--check` command failed or timed out; see `check`; `reply` allowed |
-| `failed` / `timed_out` / `cancelled` | Terminal; cannot be replied to |
+| `failed` / `timed_out` / `cancelled` | Terminal (except `failed` with `retryable: true` or a recoverable `failure_reason`, which allow `reply`) |
 | `not_authenticated` | The target CLI needs sign-in. After signing in, use `reply` if the task has a session. |
 | `quota_exceeded` | The target CLI ran out of quota. After quota resets, use `reply` if the task has a session. |
 | `not_installed` | Returned by `start`; the target is not on `PATH` |
@@ -509,7 +509,7 @@ baton reply <id> --as human --prompt "A"
 ```
 
 - Starts the next turn in the same conversation. `--as human` marks the words as the user's; the default `--as host` is for answers the host gives from the user's earlier instructions.
-- `reply` requires an existing session. Eligible states are `needs_input`, `success`, `scope_violation`, `readonly_violation`, `check_failed`, `quota_exceeded`, `not_authenticated`, and `failed` with `failure_reason` in `"supervisor_exit"`, `"model_unavailable"`, or `"pre_work_failed"`. While the job is `running`, `reply` returns `busy`.
+- `reply` requires an existing session. Eligible states are `needs_input`, `success`, `scope_violation`, `readonly_violation`, `check_failed`, `quota_exceeded`, `not_authenticated`, and `failed` with `retryable: true` or `failure_reason` in `"supervisor_exit"`, `"model_unavailable"`, or `"pre_work_failed"`. While the job is `running`, `reply` returns `busy`.
 - Pass repeatable `--scope <glob>` to replace the allowed paths and add them to the next prompt. Baton takes a fresh scope baseline from the task's Git working tree before that turn. Earlier edits already present in the baseline do not count against the new scope.
 - Pass `--scope-on-violation warn|fail` to set the policy. A policy-only reply requires an existing scope and keeps its baseline. If you replace the scope and omit the policy, Baton keeps the previous policy or defaults to `warn`.
 - Pass `--check "<cmd>"` to replace the acceptance command. An empty or whitespace-only value clears it. Changes to scope, policy, and check apply from the next turn onward.
