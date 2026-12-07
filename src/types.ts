@@ -234,6 +234,7 @@ export type GitChanges = {
   insertions: number;
   deletions: number;
   diff_stat: string;
+  head_changed?: { from: string; to: string };
 };
 export type Turn = {
   turn: number;

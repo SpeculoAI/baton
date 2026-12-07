@@ -180,3 +180,186 @@ test("pathsSinceBaseline: rename lists both paths; delete listed", () => {
   assert.ok(paths.includes("gone.txt"));
   rmSync(cwd, { recursive: true, force: true });
 });
+
+test("gitChanges excludes pre-dirty files committed verbatim when HEAD moves (issue #137)", () => {
+  const cwd = mkdtempSync(path.resolve(import.meta.dirname, "..", "tmp-"));
+  const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  try {
+    git(["init"]);
+    writeFileSync(path.join(cwd, "tracked.txt"), "base\n");
+    git(["add", "tracked.txt"]);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "init"]);
+
+    // Baseline already has modified tracked file + untracked file (--allow-dirty).
+    writeFileSync(path.join(cwd, "tracked.txt"), "base\ndirty\n");
+    writeFileSync(path.join(cwd, "pre-new.txt"), "hello\nworld\n");
+    const before = gitSnapshot(cwd)!;
+
+    // Host commits baseline files verbatim during the turn; worker makes no edits.
+    git(["add", "."]);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "host commit"]);
+    const after = gitSnapshot(cwd)!;
+
+    const changes = gitChanges(cwd, before, after);
+    assert.ok(changes);
+    assert.equal(changes.files_changed, 0);
+    assert.equal(changes.insertions, 0);
+    assert.equal(changes.deletions, 0);
+    assert.doesNotMatch(changes.diff_stat, /untracked deleted/);
+    assert.deepEqual(changes.head_changed, { from: before.head, to: after.head });
+    assert.match(changes.diff_stat, /HEAD moved/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("gitChanges counts real turn edits committed during the turn when HEAD moves (issue #137)", () => {
+  const cwd = mkdtempSync(path.resolve(import.meta.dirname, "..", "tmp-"));
+  const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  try {
+    git(["init"]);
+    writeFileSync(path.join(cwd, "base.txt"), "one\n");
+    writeFileSync(path.join(cwd, "pre-dirty.txt"), "keep\n");
+    git(["add", "."]);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "init"]);
+
+    writeFileSync(path.join(cwd, "pre-dirty.txt"), "keep\npre-change\n");
+    writeFileSync(path.join(cwd, "pre-untracked.txt"), "already here\n");
+    const before = gitSnapshot(cwd)!;
+
+    // Host commits baseline dirty files, and worker also edits base.txt + adds worker.txt (both committed).
+    writeFileSync(path.join(cwd, "base.txt"), "one\ntwo\nthree\n");
+    writeFileSync(path.join(cwd, "worker.txt"), "w1\nw2\n");
+    git(["add", "."]);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "mixed commit"]);
+    const after = gitSnapshot(cwd)!;
+
+    const changes = gitChanges(cwd, before, after);
+    assert.ok(changes);
+    assert.equal(changes.files_changed, 2);
+    assert.equal(changes.insertions, 4);
+    assert.equal(changes.deletions, 0);
+    assert.doesNotMatch(changes.diff_stat, /untracked deleted/);
+    assert.doesNotMatch(changes.diff_stat, /pre-dirty\.txt/);
+    assert.doesNotMatch(changes.diff_stat, /pre-untracked\.txt/);
+    assert.match(changes.diff_stat, /base\.txt/);
+    assert.match(changes.diff_stat, /worker\.txt/);
+    assert.deepEqual(changes.head_changed, { from: before.head, to: after.head });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("gitChanges distinguishes committed vs truly deleted vs new untracked files when HEAD moves", () => {
+  const cwd = mkdtempSync(path.resolve(import.meta.dirname, "..", "tmp-"));
+  const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  try {
+    git(["init"]);
+    writeFileSync(path.join(cwd, "a.txt"), "init\n");
+    git(["add", "a.txt"]);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "init"]);
+
+    writeFileSync(path.join(cwd, "committed-u.txt"), "stay\n");
+    writeFileSync(path.join(cwd, "deleted-u.txt"), "bye\n");
+    const before = gitSnapshot(cwd)!;
+
+    git(["add", "committed-u.txt"]);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "commit one"]);
+    unlinkSync(path.join(cwd, "deleted-u.txt"));
+    writeFileSync(path.join(cwd, "fresh-u.txt"), "line1\nline2\n");
+    const after = gitSnapshot(cwd)!;
+
+    const changes = gitChanges(cwd, before, after);
+    assert.ok(changes);
+    assert.equal(changes.files_changed, 2);
+    assert.equal(changes.insertions, 2);
+    assert.equal(changes.deletions, 0);
+    assert.doesNotMatch(changes.diff_stat, /committed-u\.txt \| untracked deleted/);
+    assert.match(changes.diff_stat, /deleted-u\.txt \| untracked deleted/);
+    assert.match(changes.diff_stat, /fresh-u\.txt \| untracked \+2/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("gitChanges does not report 1 file / 0 lines when a pre-dirty tracked file is reverted to HEAD", () => {
+  const cwd = mkdtempSync(path.resolve(import.meta.dirname, "..", "tmp-"));
+  const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  try {
+    git(["init"]);
+    writeFileSync(path.join(cwd, "a.txt"), "clean\n");
+    git(["add", "a.txt"]);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "init"]);
+
+    writeFileSync(path.join(cwd, "a.txt"), "dirty\n");
+    const before = gitSnapshot(cwd)!;
+
+    git(["checkout", "--", "a.txt"]);
+    const after = gitSnapshot(cwd)!;
+
+    const changes = gitChanges(cwd, before, after);
+    assert.ok(changes);
+    assert.equal(changes.files_changed, 0);
+    assert.equal(changes.insertions, 0);
+    assert.equal(changes.deletions, 0);
+    assert.equal(changes.diff_stat, "");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("gitChanges degrades safely when baseline HEAD commit is unavailable", () => {
+  const cwd = mkdtempSync(path.resolve(import.meta.dirname, "..", "tmp-"));
+  const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  try {
+    git(["init"]);
+    writeFileSync(path.join(cwd, "a.txt"), "one\n");
+    git(["add", "a.txt"]);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "init"]);
+
+    writeFileSync(path.join(cwd, "committed.txt"), "x\n");
+    const beforeReal = gitSnapshot(cwd)!;
+    const before = {
+      ...beforeReal,
+      head: "0000000000000000000000000000000000000000",
+    };
+
+    git(["add", "committed.txt"]);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "add"]);
+    const after = gitSnapshot(cwd)!;
+
+    const changes = gitChanges(cwd, before, after);
+    assert.ok(changes);
+    assert.doesNotMatch(changes.diff_stat, /untracked deleted/);
+    assert.match(changes.diff_stat, /baseline commit unavailable/);
+    assert.deepEqual(changes.head_changed, { from: before.head, to: after.head });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("gitChanges counts binary committed edits without NaN insertions/deletions", () => {
+  const cwd = mkdtempSync(path.resolve(import.meta.dirname, "..", "tmp-"));
+  const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  try {
+    git(["init"]);
+    writeFileSync(path.join(cwd, "img.bin"), Buffer.from([0, 1, 2, 3]));
+    git(["add", "img.bin"]);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "init"]);
+    const before = gitSnapshot(cwd)!;
+
+    writeFileSync(path.join(cwd, "img.bin"), Buffer.from([0, 1, 2, 3, 4, 5]));
+    git(["add", "img.bin"]);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "update bin"]);
+    const after = gitSnapshot(cwd)!;
+
+    const changes = gitChanges(cwd, before, after);
+    assert.ok(changes);
+    assert.equal(changes.files_changed, 1);
+    assert.equal(changes.insertions, 0);
+    assert.equal(changes.deletions, 0);
+    assert.match(changes.diff_stat, /img\.bin/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
