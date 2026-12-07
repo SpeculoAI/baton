@@ -220,7 +220,7 @@ test("Terminal usage excludes nonnumeric metadata and preserves Cursor errors", 
   assert.deepEqual(
     failed.map(({ ts, turn, ...data }) => data),
     [
-      { type: "error", text: "failure" },
+      { type: "error", text: "failure", terminal: true },
       { type: "usage", input: 14, cached_input: 8, output: 3, raw: usage },
     ],
   );
@@ -339,6 +339,92 @@ test("Agy uses result.error when a failed result has no response", () => {
     '{"event":"result","result":{"status":"ERROR","error":{"message":"Please log in."}}}',
   )?.[0];
   assert.equal(event?.type === "error" && event.text, "Please log in.");
+  assert.equal(event?.type === "error" && event.terminal, true);
+});
+
+test("Agy prefers result.error over partial response and marks finished_reason=error as terminal (issue #136)", () => {
+  const agy = getAdapter("agy")!;
+  const both = agy.parseLine(
+    JSON.stringify({
+      event: "result",
+      result: {
+        status: "ERROR",
+        finished_reason: "error",
+        response: "half-written output...",
+        error: "FAILED_PRECONDITION (code 400): User location is not supported for the API use.",
+      },
+    }),
+  )?.[0];
+  assert.equal(both?.type, "error");
+  if (both?.type === "error") {
+    assert.equal(
+      both.text,
+      "FAILED_PRECONDITION (code 400): User location is not supported for the API use.",
+    );
+    assert.equal(both.terminal, true);
+  }
+  const byReason = agy.parseLine(
+    JSON.stringify({
+      event: "result",
+      result: { status: "SUCCESS", finished_reason: "error", error: "stream aborted" },
+    }),
+  )?.[0];
+  assert.equal(byReason?.type === "error" && byReason.terminal, true);
+  assert.equal(byReason?.type === "error" && byReason.text, "stream aborted");
+});
+
+test("Agy parseStderrLine extracts structured AGY_ERROR metadata and redacts secrets (issue #136)", () => {
+  const agy = getAdapter("agy")!;
+  const e400 = agy.parseStderrLine?.(
+    'AGY_ERROR: {"short_error":"FAILED_PRECONDITION (code 400): User location is not supported","status":"INVALID_ARGUMENT","error_code":400,"retryable":false}',
+  )?.[0];
+  assert.equal(e400?.type, "error");
+  if (e400?.type === "error") {
+    assert.equal(e400.text, "FAILED_PRECONDITION (code 400): User location is not supported");
+    assert.equal(e400.terminal, true);
+    assert.equal(e400.code, 400);
+    assert.equal(e400.status, "INVALID_ARGUMENT");
+    assert.equal(e400.retryable, false);
+  }
+  const e503 = agy.parseStderrLine?.(
+    'AGY_ERROR: {"short_error":"UNAVAILABLE (code 503) Bearer secret-token-123456","status":"UNAVAILABLE","error_code":503,"retryable":true}',
+  )?.[0];
+  assert.equal(e503?.type, "error");
+  if (e503?.type === "error") {
+    assert.equal(e503.code, 503);
+    assert.equal(e503.retryable, true);
+    assert.doesNotMatch(e503.text, /secret-token-123456/);
+  }
+  const e429 = agy.parseStderrLine?.(
+    'AGY_ERROR: {"short_error":"Quota exhausted","status":"RESOURCE_EXHAUSTED","error_code":429,"retryable":true}',
+  )?.[0];
+  assert.equal(e429?.type === "error" && e429.code, 429);
+  assert.equal(e429?.type === "error" && e429.status, "RESOURCE_EXHAUSTED");
+  assert.equal(agy.parseStderrLine?.("plain warning line"), null);
+  assert.equal(agy.parseStderrLine?.("AGY_ERROR: {not-json"), null);
+});
+
+test("Adapters mark only terminal failures as terminal=true (codex warnings stay non-terminal)", () => {
+  const claude = getAdapter("claude")!;
+  const codexWarn = codex.parseLine('{"type":"error","message":"Reconnecting... 1/5"}')?.[0];
+  assert.equal(codexWarn?.type, "error");
+  if (codexWarn?.type === "error") assert.equal(codexWarn.terminal, undefined);
+
+  const codexItemWarn = codex.parseLine(
+    '{"type":"item.completed","item":{"type":"error","message":"non-fatal notice"}}',
+  )?.[0];
+  assert.equal(codexItemWarn?.type, "error");
+  if (codexItemWarn?.type === "error") assert.equal(codexItemWarn.terminal, undefined);
+
+  const codexFatal = codex.parseLine(
+    '{"type":"turn.failed","error":{"message":"context limit exceeded"}}',
+  )?.[0];
+  assert.equal(codexFatal?.type === "error" && codexFatal.terminal, true);
+
+  const claudeFatal = claude.parseLine(
+    '{"type":"result","is_error":true,"result":"api error"}',
+  )?.[0];
+  assert.equal(claudeFatal?.type === "error" && claudeFatal.terminal, true);
 });
 
 test("claude real stream-json: hook/init/thinking/rate-limit emit no events; tools are paired; no raw kept", () => {

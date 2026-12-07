@@ -125,7 +125,7 @@ export const codex: Adapter = {
     if (obj.type === "error" && typeof obj.message === "string")
       return event({ type: "error", text: redact(obj.message) });
     if (obj.type === "turn.failed" && typeof obj.error?.message === "string")
-      return event({ type: "error", text: obj.error.message });
+      return event({ type: "error", text: redact(obj.error.message), terminal: true });
     if (obj.type === "turn.completed") {
       const usage = usageEvent(obj.usage, normalizeUsage);
       return usage ? event(usage) : [];

@@ -99,6 +99,8 @@ export type TaskMeta = {
   decision?: { question: string; options: string[] };
   summary?: string;
   failure_reason?: FailureReason;
+  /** Whether the adapter reported a failed turn as retryable (e.g. transient API error). */
+  retryable?: boolean;
   /** ISO-8601 timestamp when a quota_exceeded limit resets, parsed from CLI output. */
   quota_resets_at?: string;
   hint?: string;
@@ -147,7 +149,14 @@ export type EventData =
   | ({ type: "usage" } & TurnUsage)
   | { type: "tool_result"; name: string; ok: boolean; detail: string }
   | { type: "raw"; stream: "stdout" | "stderr"; line: string }
-  | { type: "error"; text: string }
+  | {
+      type: "error";
+      text: string;
+      terminal?: boolean;
+      code?: number;
+      status?: string;
+      retryable?: boolean;
+    }
   | { type: "check_started"; command: string }
   | {
       type: "check_ended";
@@ -226,6 +235,7 @@ export type Adapter = {
     mode?: TaskMode | null;
   }): SpawnSpec;
   parseLine(line: string): BatonEvent[] | null;
+  parseStderrLine?(line: string): BatonEvent[] | null;
   sessionIdFrom(line: string): string | null;
   isAuthFailure(text: string): boolean;
 };
@@ -243,6 +253,7 @@ export type Turn = {
   files?: string[];
   status: TaskStatus;
   summary?: string;
+  retryable?: boolean;
   git_changes?: GitChanges;
   excerpts?: string[];
   /** The agent's full last message of this turn (redacted); `baton result` prints it. */

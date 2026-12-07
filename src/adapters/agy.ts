@@ -41,6 +41,40 @@ function parse(line: string): any {
   }
 }
 
+function parseJsonUnknown(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function parseAgyErrorLine(line: string): BatonEvent[] | null {
+  const prefix = "AGY_ERROR:";
+  const idx = line.indexOf(prefix);
+  if (idx < 0) return null;
+  const raw = parseJsonUnknown(line.slice(idx + prefix.length).trim());
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const text =
+    typeof record.short_error === "string" && record.short_error.trim()
+      ? record.short_error.trim()
+      : typeof record.message === "string" && record.message.trim()
+        ? record.message.trim()
+        : line.trim();
+  const code = typeof record.error_code === "number" ? record.error_code : undefined;
+  const status = typeof record.status === "string" ? record.status : undefined;
+  const retryable = typeof record.retryable === "boolean" ? record.retryable : undefined;
+  return event({
+    type: "error",
+    text: redact(text),
+    terminal: true,
+    ...(code === undefined ? {} : { code }),
+    ...(status === undefined ? {} : { status }),
+    ...(retryable === undefined ? {} : { retryable }),
+  });
+}
+
 export const agy: Adapter = {
   id: "agy",
   capabilities: {
@@ -130,21 +164,26 @@ export const agy: Adapter = {
     if (obj.event === "result") {
       const result = obj.result ?? {};
       const error = typeof result.error === "string" ? result.error : result.error?.message;
-      const events =
-        result.status !== "SUCCESS"
-          ? event({
-              type: "error",
-              text: redact(
-                String(result.response || error || result.status || "agy returned an error"),
-              ),
-            })
-          : typeof result.response === "string" && result.response
-            ? event({ type: "message", text: result.response })
-            : [];
+      const isError =
+        result.status !== "SUCCESS" || result.finished_reason === "error" || Boolean(error);
+      const events = isError
+        ? event({
+            type: "error",
+            text: redact(
+              String(error || result.response || result.status || "agy returned an error"),
+            ),
+            terminal: true,
+          })
+        : typeof result.response === "string" && result.response
+          ? event({ type: "message", text: result.response })
+          : [];
       const usage = usageEvent(result.usage, normalizeUsage);
       return usage ? [...events, ...event(usage)] : events;
     }
     return null;
+  },
+  parseStderrLine(line) {
+    return parseAgyErrorLine(line);
   },
   isAuthFailure(text) {
     return authHit(text, AUTH);
