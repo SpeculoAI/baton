@@ -1,14 +1,108 @@
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
 import type { GitChanges, ScopeBaseline } from "#src/types";
+
 export type Snapshot = {
   head: string | null;
   porcelain: Map<string, string>;
   digests: Map<string, string>;
 };
 type SnapshotInput = Snapshot | Map<string, string> | null;
-import { spawnSync } from "node:child_process";
-import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
+type GitOptions<Input = string> = { env?: NodeJS.ProcessEnv; input?: Input; timeout?: number };
+
+function gitSpawnOptions(cwd: string, { env, input, timeout }: GitOptions<Buffer | string>) {
+  return {
+    cwd,
+    env: env ? { ...process.env, ...env } : process.env,
+    input,
+    timeout,
+    maxBuffer: 256 * 1024 * 1024,
+  };
+}
+
+function spawnGitText(cwd: string, args: string[], options: GitOptions) {
+  return spawnSync("git", args, { ...gitSpawnOptions(cwd, options), encoding: "utf8" });
+}
+
+function gitStatus({ status, error }: SpawnSyncReturns<unknown>): number {
+  // 子进程即使退出成功，超出输出上限也可能截断结果。
+  if (status === 0 && error) return 1;
+  return status ?? 1;
+}
+
+export function git(
+  cwd: string,
+  args: string[],
+  options: GitOptions = {},
+): { status: number; stdout: string; stderr: string } {
+  const ran = spawnGitText(cwd, args, options);
+  return { status: gitStatus(ran), stdout: ran.stdout ?? "", stderr: ran.stderr ?? "" };
+}
+
+export function mustGit(cwd: string, args: string[], options?: GitOptions): string {
+  const ran = git(cwd, args, options);
+  if (ran.status !== 0)
+    throw new Error(`git ${args[0]} failed: ${(ran.stderr || ran.stdout).trim()}`);
+  return ran.stdout;
+}
+
+export function gitRaw(
+  cwd: string,
+  args: string[],
+  options: GitOptions<Buffer | string> = {},
+): { status: number; stdout: Buffer; stderr: string } {
+  const ran = spawnSync("git", args, gitSpawnOptions(cwd, options));
+  return {
+    status: gitStatus(ran),
+    stdout: ran.stdout ?? Buffer.alloc(0),
+    stderr: ran.stderr?.toString("utf8") ?? "",
+  };
+}
+
+export function mustGitRaw(
+  cwd: string,
+  args: string[],
+  options?: GitOptions<Buffer | string>,
+): Buffer {
+  const ran = gitRaw(cwd, args, options);
+  if (ran.status !== 0)
+    throw new Error(`git ${args[0]} failed: ${(ran.stderr || ran.stdout.toString("utf8")).trim()}`);
+  return ran.stdout;
+}
+
+export function headSha(cwd: string): string {
+  return mustGit(cwd, ["rev-parse", "HEAD"]).trim();
+}
+
+function readRepoRoot(cwd: string, timeout?: number): string | null {
+  const ran = git(cwd, ["rev-parse", "--show-toplevel"], { timeout });
+  return ran.status === 0 ? ran.stdout.trim() : null;
+}
+
+export function resolveRepoRoot(cwd: string): string {
+  const root = readRepoRoot(cwd);
+  if (root === null) throw new Error("Current directory is not a git repository.");
+  return root;
+}
+
+export function assertNotNestedWorktree(cwd: string): void {
+  const dir = git(cwd, ["rev-parse", "--git-dir"]);
+  const common = git(cwd, ["rev-parse", "--git-common-dir"]);
+  if (dir.status !== 0 || common.status !== 0)
+    throw new Error("Current directory is not a git repository.");
+  // macOS 的 /var 和 /private/var 经 realpath 解析后应视为同一路径。
+  const gitDir = fs.realpathSync.native(path.resolve(cwd, dir.stdout.trim()));
+  const gitCommon = fs.realpathSync.native(path.resolve(cwd, common.stdout.trim()));
+  if (gitDir === gitCommon) return;
+  const superproject = git(cwd, ["rev-parse", "--show-superproject-working-tree"]);
+  if (superproject.status === 0 && superproject.stdout.trim()) return;
+  throw new Error(
+    "Already in a linked worktree; return to the main repository before add (nesting is not allowed).",
+  );
+}
 
 function digestFile(cwd: string, filePath: string) {
   try {
@@ -21,21 +115,14 @@ function digestFile(cwd: string, filePath: string) {
 }
 
 function revParseHead(cwd: string): string | null {
-  const result = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", timeout: 5000 });
-  if (result.error || result.status !== 0) return null;
-  const head = (result.stdout || "").trim();
+  const result = git(cwd, ["rev-parse", "HEAD"], { timeout: 5000 });
+  if (result.status !== 0) return null;
+  const head = result.stdout.trim();
   return head || null;
 }
 
 export function gitRepoRoot(cwd: string): string | null {
-  const result = spawnSync("git", ["rev-parse", "--show-toplevel"], {
-    cwd,
-    encoding: "utf8",
-    timeout: 5000,
-  });
-  if (result.error || result.status !== 0) return null;
-  const root = (result.stdout || "").trim();
-  return root || null;
+  return readRepoRoot(cwd, 5000) || null;
 }
 
 function normalizeSnapshot(snapshot: SnapshotInput): Snapshot | null {
@@ -53,12 +140,8 @@ function normalizeSnapshot(snapshot: SnapshotInput): Snapshot | null {
 
 /** Paths from `git status --porcelain -uall` (repo-wide). Null outside a git repo. No content digests. */
 export function dirtyPaths(cwd: string): string[] | null {
-  const result = spawnSync("git", ["status", "--porcelain", "-uall"], {
-    cwd,
-    encoding: "utf8",
-    timeout: 5000,
-  });
-  if (result.error || result.status !== 0) return null;
+  const result = git(cwd, ["status", "--porcelain", "-uall"], { timeout: 5000 });
+  if (result.status !== 0) return null;
   const paths: string[] = [];
   for (const line of result.stdout.split("\n")) {
     if (line.length < 4) continue;
@@ -70,12 +153,8 @@ export function dirtyPaths(cwd: string): string[] | null {
 }
 
 export function gitSnapshot(cwd: string): Snapshot | null {
-  const result = spawnSync("git", ["status", "--porcelain", "-uall"], {
-    cwd,
-    encoding: "utf8",
-    timeout: 5000,
-  });
-  if (result.error || result.status !== 0) return null;
+  const result = git(cwd, ["status", "--porcelain", "-uall"], { timeout: 5000 });
+  if (result.status !== 0) return null;
   // Porcelain paths are relative to the repo root, even when cwd is a subdirectory.
   const root = gitRepoRoot(cwd) ?? cwd;
   const porcelain = new Map<string, string>();
@@ -123,9 +202,7 @@ function workingTreeChanged(before: Snapshot, after: Snapshot): string[] {
 /** Committed path names between two HEADs; renames contribute both sides. Throws if git diff fails while HEADs differ. */
 function committedNames(cwd: string, fromHead: string, toHead: string): string[] {
   if (!fromHead || !toHead || fromHead === toHead) return [];
-  const result = spawnSync("git", ["diff", "--name-status", "-M", `${fromHead}..${toHead}`], {
-    cwd,
-    encoding: "utf8",
+  const result = spawnGitText(cwd, ["diff", "--name-status", "-M", `${fromHead}..${toHead}`], {
     timeout: 10_000,
   });
   if (result.error || result.status !== 0) {
@@ -189,13 +266,11 @@ function parseNumstat(stdout: string): {
 }
 
 function headTreePaths(cwd: string, head: string): Set<string> {
-  const result = spawnSync(
-    "git",
-    ["-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", head],
-    { cwd, encoding: "utf8", timeout: 10_000 },
-  );
-  if (result.error || result.status !== 0) return new Set();
-  return new Set((result.stdout || "").split("\n").filter(Boolean));
+  const result = git(cwd, ["-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", head], {
+    timeout: 10_000,
+  });
+  if (result.status !== 0) return new Set();
+  return new Set(result.stdout.split("\n").filter(Boolean));
 }
 
 function diffTrackedChunk(
@@ -204,22 +279,22 @@ function diffTrackedChunk(
   chunk: string[],
 ): { files: number; insertions: number; deletions: number; stat: string } {
   const baseArgs = baseRef ? [baseRef] : [];
-  const numstat = spawnSync(
-    "git",
+  const numstat = git(
+    cwd,
     ["-c", "core.quotepath=false", "diff", "--numstat", ...baseArgs, "--", ...chunk],
-    { cwd, encoding: "utf8", timeout: 5000 },
+    { timeout: 5000 },
   );
-  if (numstat.error || numstat.status !== 0) {
+  if (numstat.status !== 0) {
     return { files: 0, insertions: 0, deletions: 0, stat: "" };
   }
-  const counts = parseNumstat(numstat.stdout || "");
+  const counts = parseNumstat(numstat.stdout);
   if (counts.files === 0) return { ...counts, stat: "" };
-  const statRes = spawnSync(
-    "git",
+  const statRes = git(
+    cwd,
     ["-c", "core.quotepath=false", "diff", "--stat", ...baseArgs, "--", ...chunk],
-    { cwd, encoding: "utf8", timeout: 5000 },
+    { timeout: 5000 },
   );
-  return { ...counts, stat: (statRes.stdout || "").trim() };
+  return { ...counts, stat: statRes.stdout.trim() };
 }
 
 function diffTracked(
