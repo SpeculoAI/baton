@@ -1,6 +1,6 @@
 import crossSpawn from "cross-spawn";
 
-import { mustGit, mustGitRaw } from "#src/git/git";
+import { git, mustGit, mustGitRaw } from "#src/git/git";
 import {
   worktreeBranchOperand,
   worktreeRemovalProblems,
@@ -11,6 +11,10 @@ import { which } from "#src/shared/process";
 import { redact } from "#src/shared/redact";
 
 const providerName: WorktreeProviderName = "worktrunk";
+
+function branchExists(repo: string, branch: string): boolean {
+  return git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).status === 0;
+}
 
 function registeredWorktreePath(repo: string, branch: string): string {
   const listing = mustGitRaw(repo, ["worktree", "list", "--porcelain", "-z"]).toString("utf8");
@@ -70,15 +74,18 @@ export function createWorktrunkProvider(env: NodeJS.ProcessEnv = process.env): W
         "--end-of-options",
         `${base}^{commit}`,
       ]).trim();
-      run(repo, "switch", ["--create", targetBranch, `--base=${baseSha}`, "--no-cd"]);
+      const existed = branchExists(repo, targetBranch);
 
       try {
+        run(repo, "switch", ["--create", targetBranch, `--base=${baseSha}`, "--no-cd"]);
         const worktreePath = registeredWorktreePath(repo, targetBranch);
         return { provider: providerName, path: worktreePath, branch, baseSha };
       } catch (error) {
-        const rollback = removeBranch(repo, branch);
-        if (rollback)
-          throw new Error(`${String(error)}; rollback failed: ${rollback}`, { cause: error });
+        if (!existed && branchExists(repo, targetBranch)) {
+          const rollback = removeBranch(repo, targetBranch);
+          if (rollback)
+            throw new Error(`${String(error)}; rollback failed: ${rollback}`, { cause: error });
+        }
         throw error;
       }
     },

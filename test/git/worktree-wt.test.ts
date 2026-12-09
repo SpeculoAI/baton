@@ -14,6 +14,7 @@ function setup(
     noRegistration?: boolean;
     largeOutput?: boolean;
     switchError?: string;
+    switchErrorAfterCreate?: string;
     removeError?: string;
     keep?: boolean;
   } = {},
@@ -67,6 +68,11 @@ function setup(
       if (${Boolean(options.largeOutput)}) writeSync(1, Buffer.alloc(2 * 1024 * 1024, 65));
       if (${Boolean(options.noRegistration)}) git("branch", args[4], base);
       else git("worktree", "add", "-b", args[4], ${JSON.stringify(worktreePath)}, base);
+      const afterError = ${JSON.stringify(options.switchErrorAfterCreate ?? null)};
+      if (afterError) {
+        console.error(afterError);
+        process.exitCode = 1;
+      }
     } else if (command === "remove" && !${Boolean(options.keep)}) {
       if (!${Boolean(options.noRegistration)}) git("worktree", "remove", "--force", ${JSON.stringify(worktreePath)});
       git("branch", "-D", args[3]);
@@ -189,4 +195,20 @@ test("Worktrunk 在执行命令前拒绝形似选项的分支名", (t) => {
     /invalid worktree branch/i,
   );
   assert.equal(fs.existsSync(fixture.removal.path), false);
+});
+
+test("Worktrunk 在建树后 pre-start hook 失败时回滚新建的工作树和分支", (t) => {
+  const fixture = setup(t, { switchErrorAfterCreate: "pre-start project hook failed" });
+  assert.throws(() => fixture.provider.create(fixture.input), /pre-start project hook failed/);
+  assert.deepEqual(fixture.calls(), [fixture.switchArgs, fixture.removeArgs]);
+  assert.equal(fs.existsSync(fixture.removal.path), false);
+  assert.equal(fixture.branchExists(), false);
+});
+
+test("Worktrunk 创建失败时绝不删除调用前已存在的同名分支", (t) => {
+  const fixture = setup(t, { switchError: "branch baton/task-1 already exists" });
+  mustGit(fixture.input.repo, ["branch", fixture.input.branch, fixture.created.baseSha]);
+  assert.throws(() => fixture.provider.create(fixture.input), /already exists/);
+  assert.deepEqual(fixture.calls(), [fixture.switchArgs]);
+  assert.equal(fixture.branchExists(), true);
 });
