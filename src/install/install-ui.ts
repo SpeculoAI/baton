@@ -11,6 +11,7 @@ import type {
   SourceChoice,
 } from "#src/rules/rulesync-setup";
 
+import type { WorktrunkInstallResult } from "./install-wt.ts";
 import type { Action } from "./install.ts";
 
 /**
@@ -51,6 +52,11 @@ export function endAction(message: string): void {
 
 export function cancelAction(message = "Cancelled."): void {
   p.cancel(message, opts);
+}
+
+export async function promptWorktrunkInstall(message: string): Promise<boolean> {
+  const ok = await p.confirm({ message, initialValue: true, ...opts });
+  return ok === true;
 }
 
 const DEFAULT_SYNC_COMMAND = "rulesync install && rulesync generate";
@@ -141,6 +147,13 @@ export function logInfo(message: string): void {
 
 export function logWarning(message: string): void {
   p.log.warn(message, opts);
+}
+
+export function showWorktrunkResult(result: WorktrunkInstallResult): void {
+  if (result.status === "installed") logSuccess("Worktrunk (wt) installed.");
+  else if (result.status === "failed")
+    logWarning(`Worktrunk (wt) install failed: ${result.detail}`);
+  else if (result.status === "skipped" && result.detail) logInfo(result.detail);
 }
 
 export function createSpinner() {

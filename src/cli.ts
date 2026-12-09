@@ -478,6 +478,17 @@ async function main(): Promise<void> {
       }
       for (const warning of ran.result.warnings ?? []) ui.logWarning(warning);
       if (ran.result.note) ui.logInfo(ran.result.note);
+      if (!dryRun && (action === "install" || action === "update")) {
+        const { maybeInstallWorktrunk } = await import("#src/install/install-wt");
+        const wtResult = await maybeInstallWorktrunk({
+          action,
+          dryRun,
+          cancelled,
+          interactive: Boolean(ui),
+          confirm: ui.promptWorktrunkInstall,
+        });
+        ui.showWorktrunkResult(wtResult);
+      }
       ui.endAction(ui.summarizeResult(ran.result));
     }
     result = rulesync ? { ...ran.result, rulesync } : ran.result;
