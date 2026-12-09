@@ -19,7 +19,7 @@ For splitting into several jobs, dependencies, or fail-over: use `baton-orchestr
 
 Every command prints one JSON object. Call it as `baton <command> ...`. If `baton` is not on PATH, run `/baton:setup` and stop.
 
-This skill expects baton **0.8.6** or newer. Run `baton version` once before the first job. If it prints an older version, or the MCP tools lack `task_diff` / `task_apply`, stop and tell the user to run `npm install -g @speculoai/baton@latest` and start a new session. Do not try flags the old CLI does not know. If it prints a newer version than this skill, warn the user that this session is still using an older skill and recommend restarting the session to load the updated skills and MCP — do not self-update, and do not block the task if they want to continue.
+This skill expects baton **0.9.0** or newer. Run `baton version` once before the first job. If it prints an older version, or the MCP tools lack `task_diff` / `task_apply`, stop and tell the user to run `npm install -g @speculoai/baton@latest` and start a new session. Do not try flags the old CLI does not know. If it prints a newer version than this skill, warn the user that this session is still using an older skill and recommend restarting the session to load the updated skills and MCP — do not self-update, and do not block the task if they want to continue.
 
 The same operations also exist as MCP tools (`delegate_task`, `task_wait`, `task_result`, `task_diff`, `task_apply`, `task_reply`, `task_status`, `task_cancel`, `task_list`, `list_agents`). Use MCP only when the host cannot run shell commands; the behavior is identical.
 
