@@ -66,13 +66,18 @@ test("空 HEAD 树可以生成补丁并应用为一个提交", (t) => {
 
 test("临时索引保留工作树净变化和路径原始字节", (t) => {
   const { cwd, indexFile } = repo(t);
-  const weirdNames = ["with space.txt", "with\nnewline.txt", "weird [1].txt"];
+  const posix = process.platform !== "win32";
+  const weirdNames = posix
+    ? ["with space.txt", "with\nnewline.txt", "weird [1].txt"]
+    : ["with space.txt", "weird [1].txt"];
   write(cwd, ".gitignore", "ignored\n");
   write(cwd, "edit", "base\n");
   write(cwd, "delete");
-  write(cwd, "exec");
-  write(cwd, "file-to-link");
-  fs.symlinkSync("edit", path.join(cwd, "link-to-file"));
+  if (posix) {
+    write(cwd, "exec");
+    write(cwd, "file-to-link");
+    fs.symlinkSync("edit", path.join(cwd, "link-to-file"));
+  }
   write(cwd, "file-to-dir");
   fs.mkdirSync(path.join(cwd, "dir-to-file"));
   write(cwd, "dir-to-file/child");
@@ -82,11 +87,13 @@ test("临时索引保留工作树净变化和路径原始字节", (t) => {
   mustGit(cwd, ["add", "edit"]);
   write(cwd, "edit", "working\n");
   fs.unlinkSync(path.join(cwd, "delete"));
-  fs.chmodSync(path.join(cwd, "exec"), 0o755);
-  fs.unlinkSync(path.join(cwd, "file-to-link"));
-  fs.symlinkSync("edit", path.join(cwd, "file-to-link"));
-  fs.unlinkSync(path.join(cwd, "link-to-file"));
-  write(cwd, "link-to-file");
+  if (posix) {
+    fs.chmodSync(path.join(cwd, "exec"), 0o755);
+    fs.unlinkSync(path.join(cwd, "file-to-link"));
+    fs.symlinkSync("edit", path.join(cwd, "file-to-link"));
+    fs.unlinkSync(path.join(cwd, "link-to-file"));
+    write(cwd, "link-to-file");
+  }
   fs.unlinkSync(path.join(cwd, "file-to-dir"));
   fs.mkdirSync(path.join(cwd, "file-to-dir"));
   write(cwd, "file-to-dir/child");
@@ -113,10 +120,9 @@ test("临时索引保留工作树净变化和路径原始字节", (t) => {
     ".gitignore",
     "dir-to-file",
     "edit",
-    "exec",
+    ...(posix ? ["exec"] : []),
     "file-to-dir/child",
-    "file-to-link",
-    "link-to-file",
+    ...(posix ? ["file-to-link", "link-to-file"] : []),
     ...weirdNames.toSorted(),
   ];
   const expectedPaths = Buffer.from(expectedNames.join("\0") + "\0");
@@ -127,11 +133,13 @@ test("临时索引保留工作树净变化和路径原始字节", (t) => {
       ? Buffer.concat([expectedPaths, rawName, Buffer.from([0])])
       : expectedPaths,
   );
-  const listing = mustGit(cwd, ["ls-tree", tree, "--", "exec", "file-to-link", "link-to-file"]);
-  assert.match(listing, /^100755 blob \w+\texec$/m);
-  assert.match(listing, /^120000 blob \w+\tfile-to-link$/m);
-  assert.match(listing, /^100644 blob \w+\tlink-to-file$/m);
-  assert.equal(mustGit(cwd, ["show", `${tree}:file-to-link`]), "edit");
+  if (posix) {
+    const listing = mustGit(cwd, ["ls-tree", tree, "--", "exec", "file-to-link", "link-to-file"]);
+    assert.match(listing, /^100755 blob \w+\texec$/m);
+    assert.match(listing, /^120000 blob \w+\tfile-to-link$/m);
+    assert.match(listing, /^100644 blob \w+\tlink-to-file$/m);
+    assert.equal(mustGit(cwd, ["show", `${tree}:file-to-link`]), "edit");
+  }
   assert.equal(mustGit(cwd, ["show", `${tree}:edit`]), "working\n");
   assert.deepEqual(state(cwd), before);
   assert.deepEqual(fs.readFileSync(index), originalIndex);

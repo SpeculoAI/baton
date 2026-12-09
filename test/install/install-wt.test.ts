@@ -22,7 +22,9 @@ function fixture(t: TestContext) {
       BATON_HOME: cwd,
       HOME: home,
       USERPROFILE: home,
-      SystemRoot: process.env.SystemRoot,
+      ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+      ...(process.env.ComSpec ? { ComSpec: process.env.ComSpec } : {}),
+      ...(process.env.PATHEXT ? { PATHEXT: process.env.PATHEXT } : {}),
     },
   };
 }
@@ -85,7 +87,7 @@ for (const action of ["install", "update"] as const) {
         cwd: env.BATON_HOME,
         env,
         encoding: "utf8",
-        timeout: 10_000,
+        timeout: process.platform === "win32" ? 20_000 : 10_000,
       },
     );
     assert.ifError(result.error);
