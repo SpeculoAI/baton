@@ -50,6 +50,8 @@ npx @speculoai/baton@latest update
 
 升级后重开已打开的 agent 会话，加载新版 skills 和 MCP。
 
+如果 PATH 上找不到 Worktrunk（`wt`），`baton install` 和 `baton update` 会在交互式 TTY 中各询问一次是否安装。任务运行命令始终不会弹出安装提示。
+
 用 `npx @speculoai/baton uninstall` 从这些 CLI 里卸掉插件。全局命令不会被删，需要的话用 `npm uninstall -g @speculoai/baton`。
 
 ### rulesync 初始化（可选）
@@ -361,9 +363,6 @@ baton reply <id> [--prompt <text> | stdin] [--as host|human] [--file <path>[:N[-
 baton cancel <id>
 baton ls [--all]                      # 默认只列当前目录的任务，按更新时间倒序
 baton prune --older <天数>            # 删除早于 N 天的非 running 任务目录（不级联删 worktree）
-baton worktree add [--name <id>] [--branch <name>] [--base <ref>]
-baton worktree ls
-baton worktree rm <name-or-path> [-f | --force]  # 默认拒绝脏或未合并；--force 强制移除并 git branch -D 删本地分支
 baton report [id] [--title <t>] [--body <text>] [--label <name>]... [--submit]  # 纯文本：脱敏诊断报告与 GitHub issue 预填链接（--body 填写现象，--label 默认 bug；--submit 有 gh 直接提，否则打开浏览器）
 baton mcp                             # 启动 MCP 服务（stdio）
 ```
@@ -373,18 +372,21 @@ baton mcp                             # 启动 MCP 服务（stdio）
 - `--idle-timeout` 默认 600：连续这么久没有任何输出字节才停掉。`--max-duration` 默认不限。两者都按单轮计时，`reply` 开新一轮时重新计时。
 - **`--mode readonly|write`（默认 `write`）：** 映射到各家只读参数（Codex `--sandbox read-only`、Claude `--permission-mode plan`、Cursor `--mode ask`、Agy `--mode plan`）。写入 meta，`reply` 延续。Baton 在每轮开始时（`start` 和 `reply`）重新获取 Git 基线。若相对该基线存在净变更，`success` 会变为 `readonly_violation`，变更路径会记录在 `readonly_violations` 中。只读任务无法使用 `--isolate`，因此本轮执行期间宿主在同一工作树中的改动也会计入。无映射的目标默认拒绝，需显式 `--allow-weak`。**兼容性：** 新增终态 `readonly_violation`。
   - **macOS + Codex 只读：** Codex 自带的 Seatbelt 沙箱禁止写 `/tmp`，Apple 的 `/usr/bin/git` shim 会打印 `couldn't create cache file '/tmp/xcrun_db-…' (errno=Operation not permitted)`，且每次调用多花约 2 秒重新解析工具链。git 命令本身仍以 0 退出、输出正确。Baton 改不了 Codex 的沙箱规则；想去掉这些噪音，就让 worker 的 PATH 先找到真实的 git（Homebrew 的 `/opt/homebrew/bin/git`，或 `xcrun -f git` 所在目录）。
-- **`--isolate` / `--allow-dirty`（仅 write）：** `--isolate` 从 `HEAD` 创建名为 `task-<id8>` 的 worktree（分支 `baton/task-<id8>`），在其中运行任务，并把 `worktree.path` / `worktree.branch` / `worktree.source_cwd` 记入任务。`reply` 在同一 worktree 继续；从源目录执行 `ls` 仍能看到该任务；`worktree.base_sha` 记录 worktree 的起点 commit。worker 的改动留在 worktree 里，直到用 `baton apply`（见下）收回；Baton 不会 push，也不开 PR。在脏工作区上原地 write 会返回 `dirty_worktree` 与 `dirty_paths`，除非传入 `--allow-dirty`。两者不能并用，也不能与 `--mode readonly` 并用。手动流程仍可用：先 `baton worktree add`，再 `baton start --cwd <path>`。默认目录 `.worktrees/`（必要时写入 `.gitignore`，见 `worktree.gitignore_updated`）；可选 `.baton.json` 在 `"worktree"` 键下配置 `dir` / `base` / `copy` / `symlink` / `post_create` / `rulesync`（布尔，默认开启），例如 `{"worktree":{"copy":[".env"],"symlink":["node_modules"],"post_create":["npm ci"]}}`。若把这些键直接写在顶层而缺少 `"worktree"`，配置会被忽略并返回 `warning`。软链 `node_modules` 在分支依赖不一致时可能互相污染，必要时改用 `post_create` 独立安装。新 worktree 里若有 `.rulesync/` 且能找到 `rulesync`，`worktree add` / `--isolate` 会在其中运行 `rulesync generate`，并报告 `rules.missing` / `rules.dirtied`。建议先在主仓库生成并提交 rulesync 输出，避免 worktree 一开始就脏。
-  - 仓库根目录存在 `pnpm-workspace.yaml` 且未配置 `worktree.post_create` 命令时，`start --isolate` 返回 `warning`。在 worktree 中运行 pnpm 可能改写主仓库的 `node_modules/.bin`，可在 `.baton.json` 中用 `{"worktree":{"post_create":["pnpm install --offline --frozen-lockfile"]}}` 独立安装依赖。
-- **`baton diff <id> [--stat]` / `baton apply <id> [--remove] [--message <msg> | --message-file <path>]`（仅 `--isolate` 任务）：** *净改动*指 worktree 自 `base_sha` 以来的全部改动——worker 的提交、未提交的修改和新文件——排除 Baton 自己放入的文件（`.baton-worktree.json`、`.baton.json` 的 `copy` / `symlink` 条目）以及 `.gitignore` 忽略的文件。计算在临时 index 中进行，不碰 worktree 自己的 index、分支和文件。没有 `base_sha` 的旧任务用 `git merge-base <branch> HEAD` 推算。
+- **`--isolate` / `--allow-dirty`（仅 write）：** `--isolate` 从 `HEAD` 创建任务 worktree（分支 `baton/task-<id8>`），并把 `worktree.path`、`worktree.branch`、`worktree.source_cwd` 和起点提交 `worktree.base_sha` 记入任务。`reply` 在同一 worktree 继续，从源目录执行 `ls` 仍能看到该任务。任务的改动留在 worktree 中，可用 `baton apply` 收回。在有未提交改动的工作区中原地运行 write 任务会返回 `dirty_worktree` 和 `dirty_paths`，除非传入 `--allow-dirty`。两个选项互斥，均不能与 `--mode readonly` 并用。
+  - **默认选择。** PATH 上有 Worktrunk（`wt`）时自动使用它，记录 `worktree.provider: "worktrunk"`。Worktrunk 按 `.config/wt.toml` 和 `.worktreeinclude` 处理环境准备，支持写时复制（CoW）和 hooks，Baton 不会绕过 hook 审批。
+  - **Git 回退。** PATH 上没有 `wt` 时，Baton 静默回退到最简 Git worktree，建在仓库外的 `$BATON_HOME/worktrees/` 下，记录 `worktree.provider: "git"`。元数据写入 `<git-dir>/baton.json`，工作区内没有 Baton 元数据文件，Baton 也不会修改 `.gitignore`。Git 提供方不会安装依赖或复制未跟踪文件。建议用 Worktrunk 准备环境，也可由宿主 AI 或执行者负责。
+  - **显式选择。** 用 `BATON_WORKTREE_PROVIDER=wt|worktrunk|git` 覆盖自动选择。显式指定 `wt` 或 `worktrunk` 但 PATH 上找不到 `wt` 时，启动会报错，不会回退。
+  - **规则生成。** 新 worktree 有 `.rulesync/` 且能找到 `rulesync` 时，Baton 会运行 `rulesync generate`。用 `--rules off` 跳过自动生成。
+  - **手动管理。** `baton worktree` 已移除。任务隔离请用 `--isolate`，手动管理 worktree 请用 `wt` 或 `git worktree`。
+- **`baton diff <id> [--stat]` / `baton apply <id> [--remove] [--message <msg> | --message-file <path>]`（仅 `--isolate` 任务）：** *净改动*指 worktree 自 `base_sha` 以来的全部改动——worker 的提交、未提交的修改和新文件——排除 `.gitignore` 忽略的文件。计算在临时 index 中进行，不碰 worktree 自己的 index、分支和文件。没有 `base_sha` 的旧任务用 `git merge-base <branch> HEAD` 推算。
   - `diff` 以纯文本输出净改动（`--stat` 输出 diffstat）；没有改动时输出为空；任务运行中也可查看。
   - `apply` 把净改动做成**一个 commit**（使用你的 git 身份），再 `git cherry-pick` 到源仓库的**当前分支**。这是三方合并：分支往前走了也能收回，只有同一处被改才冲突。只在本地 commit，不 push，不开 PR。撤回用 `git revert <commit>`（未 push 时也可 `git reset --soft HEAD~1`）。返回 `{ task_id, status: "applied", repo, commit, files, removed }`；净改动为空时返回 `status: "nothing_to_apply"`。
   - 以下情况 `apply` 拒绝且不改动任何东西：任务仍在运行；源仓库处于 merge / rebase / cherry-pick / revert 中；暂存区有内容；源仓库里有未提交或未跟踪的文件与任务改动的路径重叠（报错中列出）；cherry-pick 冲突（已 abort，列出冲突文件）。不重叠的未提交或未跟踪文件不受影响，也不会进入 commit。
   - 用 `--message <msg>` 或 `--message-file <path>` 提供完整提交信息。两者互斥。MCP 的 `task_apply` 支持 `message`。默认标题为 `baton(<target>): <subject>`。依次取最后一个成功轮次的摘要首行、任务原始 prompt 首行、`apply task <id8>`。默认的 `subject` 会脱敏并截断至 72 字符。Baton 在一个空行后追加 `Baton-Task: <id>` 和 `Baton-Target: <target>`。
   - `--remove` 只在 apply 成功或 `nothing_to_apply` 之后删除 worktree 和分支；被拒绝时不删除。删除失败不影响已完成的 apply，返回 `removed: false` 和 `warning`。
-  - 删除后，`apply --remove` 与 `baton worktree rm` 会扫描主仓库的 `node_modules/.bin`（根目录和 `<dir>/<pkg>/`），找出仍指向已删 worktree 的条目（pnpm 可能在 worktree 里改写主仓库的 shim），并在 `warning` 中列出；用 `pnpm install --force`（或对应包管理器的等价命令）重建。
 - **`--scope`（可选）：** 可重复，glob 相对任务 `cwd`，按 [picomatch](https://github.com/micromatch/picomatch) 且 `dot: true` 匹配，`dir/**` 也覆盖 `dir/.env.example` 这类点文件；不带通配符的目录路径匹配其下全部文件。每轮结束后对照**自范围基线以来的净变更**（自 baseline HEAD 起的提交 ∪ 工作区 digest 差分）。`--scope-on-violation warn`（默认）保留原终态并写 `scope_violations` + `warning`；`fail` 会把干净的 `success` 升为 `scope_violation`。这是**防失误**，不是沙箱：忽略文件、仓外写入、共享 cwd 并发改动是已知盲区——建议与 `--isolate` 叠用。带 `--scope` 时 cwd 必须是 git 仓库。**兼容性：** 新增终态 `scope_violation` 及可选 `scope_*` 字段。
 - **`--rules check|pointer|off`（默认 `check`）：** 从任务 `cwd` 向上扫到 git 根，发现项目规则文件，写入 `meta.rules`（`found`、`unseen`、`pointer_injected`）。`check` 不改执行者 prompt；`pointer` 在首轮 prompt 前插入英文“请先读这些文件”提示（仅针对目标原生不会加载的条目；`reply` 不再注入）；`off` 完全关闭。仓库有 `.rulesync/` 时还会写 `rules.rulesync`：读取 `rulesync.jsonc`（及 `rulesync.local.jsonc`），报告目标是否在配置内以及 `mcp`/`hooks` 加载关卡，再由 supervisor 运行整个项目的 `rulesync generate --check`（不传 `--targets`/`--features`），结果为 `in_sync` / `stale` / `error` / `skipped`。任何失败都不阻断任务。Baton 不会用 `npx` 安装 rulesync，也不会在用户主工作目录里写入 rulesync 生成物。
-- **`--check "<cmd>"`（可选）：** 验收命令，由 Baton 在每一轮以 `success` 结束后亲自运行（排在 readonly / scope 检查之后），host 不必再跑一遍。通过平台默认 shell（POSIX 上为 `/bin/sh`，Windows 上为 `cmd.exe`）在任务 `cwd` 运行（`--isolate` 时为 worktree），环境与执行者相同；多条命令用 `&&` 连接。`reply` 默认沿用。结果写在 turn 和 meta（最近一轮）的 `check`：`command`、`status`（`passed` / `failed` / `timed_out`）、`exit_code`、`duration_ms`、`output_tail`（最后 4000 字符，已脱敏）；完整输出在 `raw/<n>.check.log`。`passed` 保持 `success`；`failed` 或 `timed_out` 时本轮终态为 `check_failed`，摘要为 `check_failed: exit <code>`（超时为 `check_failed: timed out`），后接输出尾部；可以 `reply`，下一轮结束后再跑一次。连续 `--idle-timeout` 秒无输出即停止 check；`--max-duration` 只管执行者。check 期间 `cancel` 得到 `cancelled`。本轮不是 `success` 时不运行。check 结束前任务保持 `running`。`--isolate` 的 worktree 默认没有依赖，需要用 `.baton.json` 的 `worktree.post_create` 安装。**客户端注意：** 新增终态 `check_failed` 和可选 meta 字段 `check`。
+- **`--check "<cmd>"`（可选）：** 验收命令，由 Baton 在每一轮以 `success` 结束后亲自运行（排在 readonly / scope 检查之后），host 不必再跑一遍。通过平台默认 shell（POSIX 上为 `/bin/sh`，Windows 上为 `cmd.exe`）在任务 `cwd` 运行（`--isolate` 时为 worktree），环境与执行者相同；多条命令用 `&&` 连接。`reply` 默认沿用。结果写在 turn 和 meta（最近一轮）的 `check`：`command`、`status`（`passed` / `failed` / `timed_out`）、`exit_code`、`duration_ms`、`output_tail`（最后 4000 字符，已脱敏）；完整输出在 `raw/<n>.check.log`。`passed` 保持 `success`；`failed` 或 `timed_out` 时本轮终态为 `check_failed`，摘要为 `check_failed: exit <code>`（超时为 `check_failed: timed out`），后接输出尾部；可以 `reply`，下一轮结束后再跑一次。连续 `--idle-timeout` 秒无输出即停止 check；`--max-duration` 只管执行者。check 期间 `cancel` 得到 `cancelled`。本轮不是 `success` 时不运行。check 结束前任务保持 `running`。隔离任务的依赖须在验收命令运行前准备好。**客户端注意：** 新增终态 `check_failed` 和可选 meta 字段 `check`。
 
 #### 文件摘录
 
@@ -613,9 +615,8 @@ Baton 支持原生 Windows 10/11（PowerShell 与 cmd；WSL 按 Linux 处理）�
 
 - **文件权限**：`~/.baton` 上的 POSIX 权限位（`0700`/`0600`）在 Windows 上不生效，任务文件与原始日志依赖用户目录的 ACL 保护。
 - **进程树清理**：`cancel` 与超时通过 `taskkill /T /F`（以及 `.cmd` 垫片的 `cmd.exe` 先行退出时按父 PID 补扫）终止进程树。由于未引入原生 Job Object，若中间父进程已退出，更深层的孙进程仍可能漏杀。
-- **Shell 命令（`--check` 与 `.baton.json` `worktree.post_create`）**：在 Windows 上通过 `cmd.exe`（`shell: true`）执行，而非 `/bin/sh`。跨平台命令请避免依赖 POSIX 专属语法。
+- **Shell 命令（`--check`）**：在 Windows 上通过 `cmd.exe`（`shell: true`）执行，而非 `/bin/sh`。跨平台命令请避免依赖 POSIX 专属语法。
 - **提示词走 argv（`kimi`）**：`kimi -p` 只接受参数形式的提示词。kimi 若是 `.cmd`/`.bat`（npm 包装出来的 shim），Baton 会拒绝启动，因为 `cmd.exe` 会在第一个换行处截断多行提示词；请改用官方 `install.ps1` 安装原生 `kimi.exe`。命令行超过 32767 字符同样会被拒绝。
-- **worktree 符号链接（`.baton.json` `worktree.symlink`）**：目录条目使用 NTFS junction（无需提权）；文件符号链接需要开发者模式或管理员权限，遇 `EPERM` 时请将对应文件条目改到 `worktree.copy`。
 
 ---
 

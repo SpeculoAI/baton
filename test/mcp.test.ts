@@ -10,6 +10,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import { adapters } from "#src/adapters/index";
 import { createServer } from "#src/mcp";
+import type { TaskMeta } from "#src/types";
 
 import { sandbox, cli } from "./helpers.ts";
 
@@ -54,7 +55,7 @@ type McpResponse = {
   agents: Array<{ id: string; installed: boolean }>;
   tasks: Array<{ task_id: string }>;
   dirty_paths: string[];
-  worktree: { path: string; branch: string };
+  worktree: NonNullable<TaskMeta["worktree"]>;
   check: { status?: string; exit_code?: number };
   rules: { mode?: string; found?: string[]; unseen?: string[] };
   scope: string[];
@@ -202,6 +203,7 @@ test("MCP delegate_task accepts rules=check and surfaces meta.rules", async (t) 
 
 test("MCP delegate_task: dirty_worktree / allow_dirty / isolate", async (t) => {
   const s = sandbox(t);
+  s.env.BATON_WORKTREE_PROVIDER = "git";
   gitInit(s.cwd);
   fs.writeFileSync(path.join(s.cwd, "keep.txt"), "dirty\n");
   fs.writeFileSync(path.join(s.cwd, "pnpm-workspace.yaml"), "packages: []\n");
@@ -234,7 +236,8 @@ test("MCP delegate_task: dirty_worktree / allow_dirty / isolate", async (t) => {
     isolate: true,
   });
   assert.equal(isolated.status, "running");
-  assert.match(isolated.warning, /node_modules\/\.bin/);
+  assert.equal(isolated.warning, undefined);
+  assert.equal(isolated.worktree?.provider, "git");
   assert.ok(isolated.worktree?.path);
   assert.match(isolated.worktree.branch, /^baton\/task-/);
   await call(client, "task_wait", { task_ids: [isolated.task_id], wait_seconds: 10 });
@@ -408,7 +411,6 @@ test("MCP warns without blocking when package.json version changes on disk (#119
     isolate: true,
   });
   assert.equal(isolated.status, "running");
-  assert.match(isolated.warning ?? "", /node_modules\/\.bin/);
-  assert.match(isolated.warning ?? "", /0\.8\.4 -> 0\.8\.5/);
+  assert.equal(isolated.warning, after.warning);
   await call(client, "task_wait", { task_ids: [isolated.task_id], wait_seconds: 10 });
 });

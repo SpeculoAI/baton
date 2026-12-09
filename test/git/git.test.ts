@@ -1,10 +1,148 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync, unlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, unlinkSync, realpathSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
-import { gitSnapshot, gitChanges, pathsSinceBaseline } from "#src/git/git";
+import {
+  assertNotNestedWorktree,
+  git,
+  gitChanges,
+  gitRaw,
+  gitSnapshot,
+  headSha,
+  mustGit,
+  mustGitRaw,
+  pathsSinceBaseline,
+  resolveRepoRoot,
+} from "#src/git/git";
+import { which } from "#src/shared/process";
+
+function tempDir(t: TestContext): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "baton-git-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("which follows PATH and only finds runnable files", (t) => {
+  const cwd = tempDir(t);
+  const bin = path.join(cwd, "bin");
+  const windows = process.platform === "win32";
+  mkdirSync(bin);
+  mkdirSync(path.join(bin, windows ? "directory.exe" : "directory"));
+  const executable = path.join(bin, windows ? "runner.cmd" : "runner");
+  writeFileSync(executable, "", { mode: 0o755 });
+  writeFileSync(path.join(bin, "ignored.txt"), "");
+  if (windows) writeFileSync(path.join(bin, "runner"), "");
+  const dirs = [path.join(cwd, "missing"), bin].join(path.delimiter);
+  const env = windows ? { Path: dirs, Pathext: ".TXT;.EXE;.CMD" } : { PATH: dirs };
+  assert.equal(which(["ignored", "directory", "missing", "runner"], env), executable);
+  assert.equal(which(["ignored", "directory", "missing"], env), null);
+  assert.equal(which(["runner"], {}), null);
+});
+
+test("git and mustGit pass text input and environment overrides", (t) => {
+  const cwd = tempDir(t);
+  const options = {
+    env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "baton.test", GIT_CONFIG_VALUE_0: "值" },
+    timeout: 5000,
+  };
+  const args = ["config", "--get", "baton.test"];
+  assert.deepEqual(git(cwd, args, options), { status: 0, stdout: "值\n", stderr: "" });
+  assert.equal(mustGit(cwd, args, options), "值\n");
+
+  const input = "文本\n";
+  writeFileSync(path.join(cwd, "input.txt"), input);
+  assert.equal(
+    mustGit(cwd, ["hash-object", "--stdin"], { input }),
+    execFileSync("git", ["hash-object", "input.txt"], { cwd, encoding: "utf8" }),
+  );
+});
+
+test("gitRaw and mustGitRaw preserve binary input and NUL-delimited output", (t) => {
+  const cwd = tempDir(t);
+  execFileSync("git", ["init"], { cwd });
+  const input = Buffer.from([0xff, 0, 0xfe]);
+  const oid = mustGitRaw(cwd, ["hash-object", "-w", "--stdin"], { input }).toString("utf8").trim();
+  assert.deepEqual(mustGitRaw(cwd, ["cat-file", "blob", oid]), input);
+
+  writeFileSync(path.join(cwd, "a space.txt"), "");
+  writeFileSync(path.join(cwd, "b.txt"), "");
+  execFileSync("git", ["add", "."], { cwd });
+  const args = ["ls-files", "-z"];
+  const raw = gitRaw(cwd, args);
+  assert.equal(raw.status, 0);
+  assert.equal(raw.stderr, "");
+  assert.ok(Buffer.isBuffer(raw.stdout));
+  assert.ok(Buffer.isBuffer(mustGitRaw(cwd, args)));
+  assert.deepEqual(raw.stdout, Buffer.from("a space.txt\0b.txt\0"));
+  assert.deepEqual(mustGitRaw(cwd, args), raw.stdout);
+});
+
+test("Git wrappers report failure and prefer stderr in thrown errors", (t) => {
+  const cwd = tempDir(t);
+  const args = ["rev-parse", "HEAD"];
+  const text = git(cwd, args);
+  const raw = gitRaw(cwd, args);
+  assert.notEqual(text.status, 0);
+  assert.equal(raw.status, text.status);
+  assert.ok(text.stderr.trim());
+  assert.equal(raw.stderr, text.stderr);
+  assert.throws(() => mustGit(cwd, args), {
+    message: `git rev-parse failed: ${text.stderr.trim()}`,
+  });
+  assert.throws(() => mustGitRaw(cwd, args), {
+    message: `git rev-parse failed: ${raw.stderr.trim()}`,
+  });
+});
+
+test("repository helpers resolve HEAD and root and reject a linked worktree", (t) => {
+  const cwd = tempDir(t);
+  const repo = path.join(cwd, "repo");
+  const linked = path.join(cwd, "linked");
+  mkdirSync(repo);
+  execFileSync("git", ["init"], { cwd: repo });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.email=t@example.com",
+      "-c",
+      "user.name=t",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "init",
+    ],
+    { cwd: repo },
+  );
+  const nested = path.join(repo, "nested");
+  mkdirSync(nested);
+  execFileSync("git", ["worktree", "add", "--detach", linked], { cwd: repo });
+
+  assert.equal(
+    headSha(nested),
+    execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim(),
+  );
+  assert.equal(realpathSync.native(resolveRepoRoot(nested)), realpathSync.native(repo));
+  assert.doesNotThrow(() => assertNotNestedWorktree(repo));
+  assert.throws(() => assertNotNestedWorktree(linked), /Already in a linked worktree/);
+  assert.throws(() => assertNotNestedWorktree(cwd), /Current directory is not a git repository/);
+  assert.throws(() => resolveRepoRoot(cwd), /Current directory is not a git repository/);
+
+  const superproject = path.join(cwd, "superproject");
+  const submodule = path.join(superproject, "submodule");
+  execFileSync("git", ["init", "-q", superproject], { cwd });
+  execFileSync("git", ["worktree", "add", "-q", "--detach", submodule], { cwd: repo });
+  execFileSync(
+    "git",
+    ["update-index", "--add", "--cacheinfo", `160000,${headSha(repo)},submodule`],
+    { cwd: superproject },
+  );
+  assert.doesNotThrow(() => assertNotNestedWorktree(submodule));
+});
+
 test("gitChanges reports only paths whose porcelain line changed", () => {
   const cwd = mkdtempSync(path.resolve(import.meta.dirname, "..", "tmp-"));
   const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });

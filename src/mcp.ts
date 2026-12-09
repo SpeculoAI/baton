@@ -237,7 +237,7 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
     "task_diff",
     {
       description:
-        "Net change of an --isolate task since its worktree was created (worker commits, edits and new files; Baton's own worktree files excluded). stat=true returns a diffstat instead of the patch.",
+        "Net change of an --isolate task since its worktree was created (worker commits, edits, and new non-ignored files). stat=true returns a diffstat instead of the patch.",
       inputSchema: { task_id: z.string(), stat: z.boolean().optional() },
     },
     (args) =>

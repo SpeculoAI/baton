@@ -17,7 +17,6 @@ function git(cwd: string, ...args: string[]): string {
 function commitFixture(cwd: string): void {
   git(cwd, "init", "-q");
   git(cwd, "config", "core.autocrlf", "false");
-  fs.writeFileSync(path.join(cwd, ".gitignore"), ".worktrees/\n");
   git(cwd, "add", "-f", ".");
   git(
     cwd,
@@ -114,6 +113,7 @@ for (const isolate of [false, true]) {
     const state = path.join(s.home, "state");
     fs.mkdirSync(state);
     s.env.BATON_HOME = state;
+    s.env.BATON_WORKTREE_PROVIDER = "git";
     fs.writeFileSync(path.join(s.cwd, ".env"), "FAKE_SECRET=xyz\nline 2\nline 3\n");
     commitFixture(s.cwd);
     const worktrees = git(s.cwd, "worktree", "list", "--porcelain");
@@ -142,8 +142,6 @@ for (const isolate of [false, true]) {
     assert.deepEqual(fs.readdirSync(state, { recursive: true }), []);
     assert.equal(git(s.cwd, "worktree", "list", "--porcelain"), worktrees);
     assert.equal(git(s.cwd, "for-each-ref", "refs/heads"), branches);
-    const worktreeRoot = path.join(s.cwd, ".worktrees");
-    if (fs.existsSync(worktreeRoot)) assert.deepEqual(fs.readdirSync(worktreeRoot), []);
   });
 }
 

@@ -18,7 +18,7 @@ Baton needs **Node.js >= 20.17**. If Node is older, stop and tell the user to up
 baton version
 ```
 
-If this prints `{"version":"..."}` at baton **0.8.6** or newer, show the version and stop. Do not reinstall.
+If this prints `{"version":"..."}` at baton **0.9.0** or newer, show the version and stop. Do not reinstall.
 
 If the version is older, the plugin's skills and MCP expect commands the CLI does not have. Ask once, then run `npm install -g @speculoai/baton@latest` and show the new version.
 
@@ -36,6 +36,10 @@ baton version
 
 Show the version. Do not start MCP yourself.
 
+## Optional Worktrunk for isolation
+
+When Worktrunk (`wt`) is missing from PATH, `baton install` and `baton update` each ask once in an interactive TTY whether to install it. Runtime commands never prompt to install it. With `--isolate`, Baton uses Worktrunk when available and otherwise silently falls back to a minimal Git worktree under `$BATON_HOME/worktrees/`. Prefer Worktrunk if the project needs dependency installation or other environment setup in isolated tasks. See the provider options in [baton-rescue](../baton-rescue/SKILL.md#isolation-providers).
+
 ## GUI hosts
 
 Apps launched from the Dock, such as the Cursor IDE, often do not inherit an nvm or volta PATH. If `baton version` works in a terminal but MCP cannot start, put the absolute path from `command -v baton` into that app's MCP config as `command`, with args `["mcp"]`.
@@ -44,5 +48,5 @@ Apps launched from the Dock, such as the Cursor IDE, often do not inherit an nvm
 
 Reload the plugin (new session) so MCP picks up tools. Then:
 
-- One bounded handoff → `baton-rescue` (supports `--scope`, `worktree add` then `start --cwd`, Cursor/Codex/Claude `--model`)
+- One bounded handoff → `baton-rescue` (supports `--scope`, `--isolate`, Cursor/Codex/Claude `--model`)
 - Several jobs / dependencies / review → `baton-orchestrate`

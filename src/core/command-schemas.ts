@@ -184,19 +184,6 @@ export const PruneInputSchema = z
     }
   });
 
-export const WorktreeAddInputSchema = z.object({
-  name: z.string().optional(),
-  branch: z.string().optional(),
-  base: z.string().optional(),
-});
-
-export const WorktreeRmInputSchema = z.object({
-  name: z.string().min(1, "worktree rm requires one name or path."),
-  force: z.boolean().optional(),
-});
-
-export const WorktreeLsInputSchema = z.object({});
-
 export const ReportInputSchema = z
   .object({
     taskId: z.string().optional(),

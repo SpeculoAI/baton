@@ -1,8 +1,45 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 // Absolute, because a sandboxed or trimmed PATH need not contain them.
 const SYSTEM32 = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+
+// Windows 环境变量名不区分大小写，复制后的环境对象需要兼容 Path 等写法。
+const envValue = (env: NodeJS.ProcessEnv, key: string) =>
+  process.platform === "win32"
+    ? (env[key] ?? env[Object.keys(env).find((name) => name.toUpperCase() === key) ?? key])
+    : env[key];
+
+// Windows 只匹配 cross-spawn 能执行的扩展名。与 .cmd 同名的无扩展名 npm shim 是 sh 脚本。
+function fileNames(name: string, env: NodeJS.ProcessEnv): string[] {
+  if (process.platform !== "win32") return [name];
+  const runnable = [".com", ".exe", ".bat", ".cmd"];
+  const exts = (envValue(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD")
+    .split(";")
+    .map((ext) => ext.toLowerCase());
+  return exts.filter((ext) => runnable.includes(ext)).map((ext) => name + ext);
+}
+
+export function which(names: string[], env: NodeJS.ProcessEnv = process.env): string | null {
+  const dirs = (envValue(env, "PATH") || "").split(path.delimiter).filter(Boolean);
+  for (const name of names) {
+    for (const dir of dirs) {
+      for (const file of fileNames(name, env)) {
+        const full = path.join(dir, file);
+        try {
+          const stat = fs.statSync(full);
+          if (!stat.isFile()) continue;
+          fs.accessSync(full, fs.constants.X_OK);
+          return full;
+        } catch {
+          // 继续检查候选路径。
+        }
+      }
+    }
+  }
+  return null;
+}
 
 export function isAlive(pid: number | null): boolean {
   if (!pid || !Number.isSafeInteger(pid) || pid <= 1) return false;

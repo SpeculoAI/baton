@@ -27,9 +27,6 @@ import {
   TaskModeSchema,
   ViaChannelSchema,
   WaitInputSchema,
-  WorktreeAddInputSchema,
-  WorktreeLsInputSchema,
-  WorktreeRmInputSchema,
   WriteSafetySchema,
 } from "#src/core/command-schemas";
 
@@ -208,9 +205,6 @@ test("remaining command schemas accept their valid inputs", () => {
     () => parseCommandInput(PruneInputSchema, { positionals: ["x"] }),
     /prune requires --older days/,
   );
-  assert.equal(parseCommandInput(WorktreeAddInputSchema, { name: "job" }).name, "job");
-  assert.equal(parseCommandInput(WorktreeRmInputSchema, { name: "job", force: true }).force, true);
-  assert.deepEqual(parseCommandInput(WorktreeLsInputSchema, {}), {});
   assert.equal(
     parseCommandInput(ReportInputSchema, { taskId: "t", count: 1, submit: false }).taskId,
     "t",

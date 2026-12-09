@@ -9,7 +9,7 @@ const targetList = listed(ADAPTER_IDS);
 const modelList = listed(targetsSupporting("model"));
 const effortList = listed(targetsSupporting("effort"));
 
-/** One table per subcommand: cli.ts parses with `options`, and `--help` renders from the same entries. */
+/** One table per command: cli.ts parses with `options`, and `--help` renders from the same entries. */
 type Opt = {
   type: "string" | "boolean";
   short?: string;
@@ -21,7 +21,6 @@ type Cmd = {
   usage: string;
   summary: string;
   options?: Record<string, Opt>;
-  subcommands?: Record<string, Cmd>;
   notes?: string[];
   examples?: string[];
 };
@@ -130,7 +129,7 @@ export const COMMANDS = {
       },
       isolate: {
         type: "boolean",
-        desc: "Run in a new git worktree; bring the work back with baton apply",
+        desc: "Run in an external worktree using Worktrunk (wt) when installed, otherwise git worktree. Bring changes back with baton apply",
       },
       "allow-dirty": {
         type: "boolean",
@@ -272,44 +271,6 @@ export const COMMANDS = {
     summary: "Delete non-running task directories older than N days (worktrees are kept).",
     options: { older: { type: "string", arg: "days", desc: "Age threshold in days (required)" } },
   },
-  worktree: {
-    usage: "baton worktree add | ls | rm",
-    summary: "Manage baton worktrees under .worktrees/.",
-    subcommands: {
-      add: {
-        usage: "baton worktree add [--name <id>] [--branch <name>] [--base <ref>]",
-        summary: "Create a baton-managed worktree and local branch.",
-        options: {
-          name: { type: "string", arg: "id", desc: "Worktree name (default random hex)" },
-          branch: { type: "string", arg: "name", desc: "Branch to create (default baton/<name>)" },
-          base: {
-            type: "string",
-            arg: "ref",
-            desc: "Ref to start from (default .baton.json worktree.base, main, master, or HEAD)",
-          },
-        },
-      },
-      ls: {
-        usage: "baton worktree ls",
-        summary: "List baton-managed worktrees.",
-      },
-      rm: {
-        usage: "baton worktree rm <name-or-path> [-f | --force]",
-        summary: "Remove a baton-managed worktree and delete its local branch.",
-        options: {
-          force: {
-            type: "boolean",
-            short: "f",
-            desc: "Remove even when dirty or unmerged (git branch -D)",
-          },
-        },
-        notes: [
-          "Accepts a worktree name under .worktrees/ or its path; only baton-managed trees can be removed.",
-          "Without --force, refuses dirty trees or branches with commits unmerged into base; when clean, removes the tree and deletes the associated local branch (e.g. baton/*).",
-        ],
-      },
-    },
-  },
   rules: {
     usage: "baton rules init [options]",
     summary: "Set up rulesync so your agents share one set of rules.",
@@ -388,11 +349,6 @@ export function isCommand(name: string | undefined): name is CommandName {
   return name !== undefined && Object.hasOwn(COMMANDS, name);
 }
 
-export function hasSubcommand(name: CommandName, sub: string | undefined): boolean {
-  const subs = (COMMANDS[name] as Cmd).subcommands;
-  return sub !== undefined && subs !== undefined && Object.hasOwn(subs, sub);
-}
-
 /** `-h` / `--help` anywhere before `--`. */
 export function wantsHelp(args: string[]): boolean {
   const end = args.indexOf("--");
@@ -406,7 +362,7 @@ function columns(rows: [string, string][]): string[] {
   return rows.map(([left, right]) => `  ${left.padEnd(width)}${right}`);
 }
 
-export function renderHelp(name?: CommandName, sub?: string): string {
+export function renderHelp(name?: CommandName): string {
   if (!name) {
     return [
       "Usage: baton <command> [options]",
@@ -420,28 +376,21 @@ export function renderHelp(name?: CommandName, sub?: string): string {
       "",
     ].join("\n");
   }
-  const top: Cmd = COMMANDS[name];
-  const cmd: Cmd =
-    sub && top.subcommands && Object.hasOwn(top.subcommands, sub) ? top.subcommands[sub]! : top;
+  const cmd: Cmd = COMMANDS[name];
   const options: [string, string][] = Object.entries(cmd.options ?? {}).map(([key, opt]) => [
     `${opt.short ? `-${opt.short}, ` : ""}--${key}${opt.type === "string" ? ` <${opt.arg ?? "value"}>` : ""}`,
     opt.desc,
   ]);
   options.push(["-h, --help", "Show this help"]);
-  const subs = cmd.subcommands ? Object.entries(cmd.subcommands) : [];
   return [
     `Usage: ${cmd.usage}`,
     "",
     cmd.summary,
-    ...(subs.length ? ["", "Subcommands:", ...columns(subs.map(([k, v]) => [k, v.summary]))] : []),
     "",
     "Options:",
     ...columns(options),
     ...(cmd.notes?.length ? ["", ...cmd.notes] : []),
     ...(cmd.examples?.length ? ["", "Examples:", ...cmd.examples.map((line) => `  ${line}`)] : []),
-    ...(subs.length
-      ? ["", `Run \`baton ${name} <subcommand> --help\` for a subcommand's options.`]
-      : []),
     "",
   ].join("\n");
 }
