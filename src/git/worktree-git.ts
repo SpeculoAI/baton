@@ -38,9 +38,16 @@ export function gitWorktreePath(repo: string, worktreesDir: string, name: string
   return path.join(gitWorktreeRepoDir(repo, worktreesDir), name);
 }
 
+export function worktreeBranchOperand(branch: string): string {
+  if (!branch || branch.startsWith("-")) throw new Error(`Invalid worktree branch: ${branch}`);
+  return branch;
+}
+
 function resolveFuturePath(candidate: string): string {
   if (fs.lstatSync(candidate, { throwIfNoEntry: false })) return fs.realpathSync.native(candidate);
-  return path.join(resolveFuturePath(path.dirname(candidate)), path.basename(candidate));
+  const parent = path.dirname(candidate);
+  if (parent === candidate) return candidate;
+  return path.join(resolveFuturePath(parent), path.basename(candidate));
 }
 
 function assertOutsideRepo(repo: string, worktreePath: string): void {
@@ -97,15 +104,12 @@ function removeEmptyWorktreeParents(repo: string, worktreePath: string): string 
 function removeGitWorktree(input: RemoveWorktreeInput): string | null {
   const { repo, path: worktreePath, branch } = input;
   const errors: string[] = [];
-  for (const args of [
-    ["worktree", "remove", "--force", worktreePath],
-    ["branch", "-D", "--", branch],
-    ["worktree", "prune"],
-  ]) {
+  const runCleanup = (args: string[]) => {
     const result = git(repo, args);
     if (result.status !== 0)
       errors.push(`git ${args.slice(0, 2).join(" ")}: ${(result.stderr || result.stdout).trim()}`);
-  }
+  };
+  runCleanup(["worktree", "remove", "--force", "--", worktreePath]);
 
   // Windows 可能要等最后一个句柄关闭后才会释放待删除的目录。
   for (
@@ -121,6 +125,10 @@ function removeGitWorktree(input: RemoveWorktreeInput): string | null {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   }
 
+  // 目录已消失时，先清理登记，才能删除仍被登记占用的分支。
+  runCleanup(["worktree", "prune"]);
+  runCleanup(["branch", "-D", "--", branch]);
+
   const problems = worktreeRemovalProblems(input);
   if (problems.length) return [...errors, ...problems].join("; ");
   return removeEmptyWorktreeParents(repo, worktreePath);
@@ -129,12 +137,13 @@ function removeGitWorktree(input: RemoveWorktreeInput): string | null {
 export const gitWorktreeProvider: WorktreeProvider = {
   name: "git",
   create({ repo, name, branch, base, worktreesDir }) {
+    const targetBranch = worktreeBranchOperand(branch);
     const worktreePath = gitWorktreePath(repo, worktreesDir, name);
     if (fs.lstatSync(worktreePath, { throwIfNoEntry: false }))
       throw new Error(`Worktree path already exists: ${worktreePath}`);
 
     assertOutsideRepo(repo, worktreePath);
-    mustGit(repo, ["worktree", "add", "-b", branch, worktreePath, base]);
+    mustGit(repo, ["worktree", "add", "-b", targetBranch, "--", worktreePath, base]);
 
     try {
       const baseSha = headSha(worktreePath);

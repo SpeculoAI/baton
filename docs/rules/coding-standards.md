@@ -36,7 +36,7 @@ scripts/                    # 跨平台 TS 维护与门禁脚本（无 .sh）
    - 禁止在 `src/core/`、`src/cli.ts`、`src/mcp.ts` 用 `ADAPTER_IDS` 中的目标字面量做 `===` / `!==` / `==` / `!=` 或 `switch` 分支。Oxlint 规则 `baton/no-per-target-branch`（`scripts/oxlint-baton-plugin.ts`，禁用集合来自 `ADAPTER_IDS`）只在这三处报错。禁止直接 import 具体 `src/adapters/<cli>.ts`（统一走 `#src/adapters/index` 或 `#src/adapters/common`）。
 2. **输入与持久化边界统一用 Zod**：
    - CLI 与 MCP 的命令入参走 `src/core/command-schemas.ts`：共享字段 schema 加上各命令 schema，经 `parseCommandInput` 得到单行错误（不抛原始 Zod JSON）。
-   - 配置文件（`.baton.json`、`installed.json`）与持久化 JSON（`meta.json`、`turns/*.json`）同样用 `zod` 校验，并由 `z.infer` 推导类型。
+   - 配置文件（`installed.json`）与持久化 JSON（`meta.json`、`turns/*.json`）同样用 `zod` 校验，并由 `z.infer` 推导类型。
    - 禁止在边界处裸写 `JSON.parse(...) as T` 或对 `parseArgs` 结果裸做 `as` 强转；上游 CLI 流式输出解析（`parseLine`）因上游格式易变，使用 `unknown` 与类型守卫。
 3. **跨平台与无幽灵依赖**：
    - 脚本全部使用跨平台 TypeScript（`node scripts/*.ts`），禁止新增 `.sh` 依赖；CLI 入口与脚本禁止 `process.exit()`，统一设置 `process.exitCode`。

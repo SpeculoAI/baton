@@ -100,7 +100,7 @@ export function assertNotNestedWorktree(cwd: string): void {
   const superproject = git(cwd, ["rev-parse", "--show-superproject-working-tree"]);
   if (superproject.status === 0 && superproject.stdout.trim()) return;
   throw new Error(
-    "Already in a linked worktree; return to the main repository before add (nesting is not allowed).",
+    "Already in a linked worktree; return to the main repository before creating a worktree (nesting is not allowed).",
   );
 }
 

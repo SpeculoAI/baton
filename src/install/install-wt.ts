@@ -78,7 +78,13 @@ export async function maybeInstallWorktrunk(input: {
 }
 
 function runInstaller(cmd: string, args: string[], env?: NodeJS.ProcessEnv) {
-  const res = crossSpawn.sync(cmd, args, { env, encoding: "utf8", timeout: 300_000 });
+  const res = crossSpawn.sync(cmd, args, {
+    env,
+    encoding: "utf8",
+    timeout: 300_000,
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (!res.error && res.status === 0) return { ok: true };
   const error =
     res.error?.message ||

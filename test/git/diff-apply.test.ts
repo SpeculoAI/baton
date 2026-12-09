@@ -368,6 +368,21 @@ test("apply --remove deletes the worktree and branch; nothing_to_apply also remo
   assert.equal(branchExists(s.cwd, empty.worktree!.branch), false);
 });
 
+test("apply --remove 对 Git 清理失败的警告脱敏", async (t) => {
+  const s = sandbox(t);
+  repo(s);
+  const done = await isolatedTask(s);
+  const wt = done.worktree!.path;
+  fs.writeFileSync(path.join(wt, "new.txt"), "new\n");
+  git(s.cwd, "worktree", "lock", "--reason", "token=fixture-value", wt);
+
+  const applied = await s.run<Applied>("apply", done.task_id, "--remove");
+  assert.equal(applied.status, "applied");
+  assert.equal(applied.removed, false);
+  assert.match(applied.warning ?? "", /lock reason: token=\[REDACTED\]/);
+  assert.doesNotMatch(applied.warning ?? "", /fixture-value/);
+});
+
 test("空树提交可作为隔离任务的起点，diff 和 apply --remove 可带回首个文件 (#140)", async (t) => {
   const s = sandbox(t);
   initRepo(s);

@@ -115,6 +115,16 @@ test("Git 拒绝非法名称以及指向仓库内部的工作树目录", (t) => 
   assert.equal(fs.existsSync(path.join(input.repo, "nested")), false);
 });
 
+test("Git 在创建工作树前拒绝空分支名和形似选项的分支名", (t) => {
+  const input = setup(t);
+  for (const branch of ["", "--force"]) {
+    assert.throws(
+      () => gitWorktreeProvider.create({ ...input, branch }),
+      /invalid worktree branch/i,
+    );
+  }
+});
+
 test("Git 拒绝占用已有目录且保留其内容", (t) => {
   const input = setup(t);
   const occupied = gitWorktreePath(input.repo, input.worktreesDir, input.name);
@@ -141,6 +151,29 @@ test("Git 删除工作树和分支，可重复清理", (t) => {
     0,
   );
   assert.equal(gitWorktreeProvider.remove(removal), null);
+});
+
+test("Git 清理手动删除了目录的工作树及其分支", (t) => {
+  const input = setup(t);
+  const created = gitWorktreeProvider.create(input);
+  fs.rmSync(created.path, { recursive: true, force: true });
+  assert.equal(gitWorktreeProvider.remove({ repo: input.repo, ...created }), null);
+  assert.equal(
+    git(input.repo, ["show-ref", "--verify", "--quiet", `refs/heads/${created.branch}`]).status,
+    1,
+  );
+});
+
+test("Git 无法按记录路径删除工作树时先清理登记再删除分支", (t) => {
+  const input = setup(t);
+  const created = gitWorktreeProvider.create(input);
+  fs.rmSync(created.path, { recursive: true, force: true });
+  const missing = path.join(input.home, "old-worktree-location");
+  assert.equal(gitWorktreeProvider.remove({ repo: input.repo, ...created, path: missing }), null);
+  assert.equal(
+    git(input.repo, ["show-ref", "--verify", "--quiet", `refs/heads/${created.branch}`]).status,
+    1,
+  );
 });
 
 test("Git 清理保留非空父目录和非 Baton 布局的父目录", (t) => {

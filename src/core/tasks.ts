@@ -627,7 +627,7 @@ export function apply(
       });
       result.removed = problem === null;
       if (problem)
-        result.warning = `Applied, but could not fully remove ${worktree.path} or branch ${worktree.branch}: ${problem}`;
+        result.warning = `Applied, but could not fully remove ${worktree.path} or branch ${worktree.branch}: ${redact(problem)}`;
     }
     return result;
   } finally {

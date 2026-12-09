@@ -1,63 +1,59 @@
 import crossSpawn from "cross-spawn";
-import { z } from "zod";
 
-import { mustGit } from "#src/git/git";
+import { mustGit, mustGitRaw } from "#src/git/git";
 import {
+  worktreeBranchOperand,
   worktreeRemovalProblems,
   type WorktreeProvider,
   type WorktreeProviderName,
 } from "#src/git/worktree-git";
 import { which } from "#src/shared/process";
+import { redact } from "#src/shared/redact";
 
 const providerName: WorktreeProviderName = "worktrunk";
-const listSchema = z.object({
-  schema: z.literal(2),
-  items: z.array(z.object({ branch: z.string(), worktree_path: z.string().optional() })),
-});
 
-function branchOperand(branch: string): string {
-  if (!branch || branch.startsWith("-")) throw new Error(`Invalid worktree branch: ${branch}`);
-  return branch;
-}
-
-function parseList(stdout: string) {
-  let json: unknown;
-  try {
-    json = JSON.parse(stdout);
-  } catch (error) {
-    throw new Error("wt list returned invalid JSON", { cause: error });
+function registeredWorktreePath(repo: string, branch: string): string {
+  const listing = mustGitRaw(repo, ["worktree", "list", "--porcelain", "-z"]).toString("utf8");
+  const ref = `refs/heads/${branch}`;
+  for (const stanza of listing.split("\0\0")) {
+    const [entry, ...attributes] = stanza.split("\0");
+    if (entry?.startsWith("worktree ") && attributes.includes(`branch ${ref}`))
+      return entry.slice("worktree ".length);
   }
-  const result = listSchema.safeParse(json);
-  if (!result.success)
-    throw new Error("wt list output does not match schema v2", { cause: result.error });
-  return result.data.items;
+  throw new Error(`Git has no registered worktree path for ${ref}`);
 }
 
 export function createWorktrunkProvider(env: NodeJS.ProcessEnv = process.env): WorktreeProvider {
   const bin = which(["wt"], env);
 
-  function run(repo: string, command: string, args: string[]): string {
+  function run(repo: string, command: string, args: string[]): void {
     if (!bin) throw new Error("wt executable not found on PATH");
 
     const result = crossSpawn.sync(bin, ["-C", repo, command, ...args], {
       encoding: "utf8",
       env,
       timeout: 600_000,
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 64 * 1024 * 1024,
     });
     if (result.error || result.status !== 0) {
       const output = (result.stderr || result.stdout || "").trim();
       const failure = result.error?.message;
-      const detail = [failure, output].filter(Boolean).join("\n");
+      const detail = redact([failure, output].filter(Boolean).join("\n"));
       throw new Error(
         `wt ${command} failed: ${detail || result.signal || `exit ${result.status}`}`,
       );
     }
-    return result.stdout;
   }
 
   function removeBranch(repo: string, branch: string): string | null {
     try {
-      run(repo, "remove", [branchOperand(branch), "--foreground", "--force", "--force-delete"]);
+      run(repo, "remove", [
+        worktreeBranchOperand(branch),
+        "--foreground",
+        "--force",
+        "--force-delete",
+      ]);
       return null;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
@@ -67,17 +63,17 @@ export function createWorktrunkProvider(env: NodeJS.ProcessEnv = process.env): W
   return {
     name: providerName,
     create({ repo, branch, base }) {
-      const targetBranch = branchOperand(branch);
-      const baseSha = mustGit(repo, ["rev-parse", base]).trim();
+      const targetBranch = worktreeBranchOperand(branch);
+      const baseSha = mustGit(repo, [
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        `${base}^{commit}`,
+      ]).trim();
       run(repo, "switch", ["--create", targetBranch, `--base=${baseSha}`, "--no-cd"]);
 
       try {
-        const items = parseList(run(repo, "list", ["--format=json"]));
-        const worktreePath = items.find(
-          (item) => item.branch === branch && item.worktree_path,
-        )?.worktree_path;
-        if (!worktreePath)
-          throw new Error(`wt list returned no worktree path for branch ${branch}`);
+        const worktreePath = registeredWorktreePath(repo, targetBranch);
         return { provider: providerName, path: worktreePath, branch, baseSha };
       } catch (error) {
         const rollback = removeBranch(repo, branch);

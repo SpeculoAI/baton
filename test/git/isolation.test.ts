@@ -318,16 +318,8 @@ for (const provider of ["git", "worktrunk"]) {
         const root = ${JSON.stringify(external)};
         if (command === "switch") {
           execFileSync("git", ["worktree", "add", "-b", branch, path.join(root, path.basename(branch)), base.slice("--base=".length)], { cwd });
-        } else if (command === "list") {
-          const entries = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd, encoding: "utf8" });
-          const items = entries.trim().split(/\\r?\\n\\r?\\n/).flatMap((entry) => {
-            const [worktree, , ref] = entry.split(/\\r?\\n/);
-            return ref?.startsWith("branch refs/heads/baton/") ? [{
-              branch: ref.slice("branch refs/heads/".length),
-              worktree_path: worktree.slice("worktree ".length),
-            }] : [];
-          });
-          console.log(JSON.stringify({ schema: 2, items }));
+        } else {
+          throw new Error("Unexpected wt command: " + command);
         }
       `,
       );

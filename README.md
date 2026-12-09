@@ -107,14 +107,13 @@ If no target is named, the task goes to `codex`, or to `claude` when you are alr
 
 | Command | What it does |
 |---|---|
-| `baton start` | Starts a job. Options include `--effort`, `--mode readonly`, `--scope <glob>`, `--rules check\|pointer\|off`, and `--cwd <worktree>`. |
+| `baton start` | Starts a job. Options include `--isolate` (creates a separate worktree), `--effort`, `--mode readonly`, `--scope <glob>`, `--rules check\|pointer\|off`, and `--cwd <worktree>`. |
 | `baton wait` / `status` | Waits for the job to stop, or takes one look at it. |
 | `baton result` | Prints the worker's full final answer, without the transcript. |
 | `baton diff` / `apply` | Shows what an `--isolate` job changed, then brings it back as one local commit on your current branch (never pushes). |
 | `baton tail [-f]` | Shows the live event stream as readable text. |
 | `baton reply` | Continues the same conversation when the worker asks a question or you want a follow-up. |
 | `baton cancel` / `ls` / `prune` | Stops a job, lists jobs, or deletes old ones. |
-| `baton worktree add/ls/rm` | Gives a job its own git worktree so it doesn't touch your checkout. |
 | `baton rules init` | Installs and initializes rulesync for the current project, previewing changes before writing. |
 | `baton report [id]` | Prints a redacted diagnostic report and prefilled GitHub issue link (`--body` fills in what happened, `--label` sets labels, default `bug`; `--submit` uses `gh` or opens a browser). |
 | `baton mcp` | Runs the same operations as an MCP server for hosts that can't run shell commands. |
@@ -147,7 +146,7 @@ No. Baton runs the CLIs you already have, with their existing logins.
 The job keeps running. Open a new session and run `baton ls` or `baton status <id>`.
 
 **Is `--scope` a security boundary?**
-No. It catches mistakes in files git can see. For real isolation, put the job in a `baton worktree`.
+No. It catches mistakes in files Git can see. Run `baton start --isolate` to give the job its own worktree. To manage worktrees manually, use `wt` or `git worktree`.
 
 **Will the worker follow my project rules / environment?**
 `baton status` reports `rules.unseen` (rule files the target does not load natively) and, if you use [rulesync](https://github.com/dyoshikawa/rulesync), whether generated configs are in sync. Pass `--rules pointer` to tell the worker to read unread rule files first. Prefer a shared `AGENTS.md` (and rulesync for MCP/skills/hooks across CLIs).

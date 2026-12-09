@@ -107,14 +107,13 @@ baton tail -f <task_id>
 
 | 命令 | 作用 |
 |---|---|
-| `baton start` | 启动任务。可选参数包括 `--effort`、`--mode readonly`、`--scope <glob>`、`--rules check\|pointer\|off`、`--cwd <worktree>`。 |
+| `baton start` | 启动任务。可选参数包括 `--isolate`（创建独立工作树）、`--effort`、`--mode readonly`、`--scope <glob>`、`--rules check\|pointer\|off`、`--cwd <worktree>`。 |
 | `baton wait` / `status` | 等任务停下，或者看一眼当前状态。 |
 | `baton result` | 只打印 worker 的完整最终回答，不含过程记录。 |
 | `baton diff` / `apply` | 查看 `--isolate` 任务改了什么，再把改动作为一个本地 commit 收回到当前分支（不 push）。 |
 | `baton tail [-f]` | 以可读文本显示实时事件流。 |
 | `baton reply` | 执行者提问、或者你想追加要求时，在同一个会话里接着说。 |
 | `baton cancel` / `ls` / `prune` | 停止任务、列出任务、清理旧任务。 |
-| `baton worktree add/ls/rm` | 给任务单独开一个 git worktree，不碰你的工作目录。 |
 | `baton rules init` | 为当前项目安装并初始化 rulesync，写入前先预览改动。 |
 | `baton report [id]` | 生成脱敏诊断报告和预填 GitHub issue 链接（`--submit` 有 `gh` 直接提，否则在浏览器打开）。 |
 | `baton mcp` | 以 MCP 服务器的形式提供同样的操作，给不能跑 shell 的宿主用。 |
@@ -147,7 +146,7 @@ baton tail -f <task_id>
 任务会继续跑。开个新会话，运行 `baton ls` 或 `baton status <id>`。
 
 **`--scope` 算安全边界吗？**
-不算。它只能拦住 git 看得见的文件里的误改。要真正隔离，请把任务放进 `baton worktree`。
+不算。它只能拦住 Git 看得见的文件里的误改。用 `baton start --isolate` 可为任务创建独立的工作树。手动管理工作树可用 `wt` 或 `git worktree`。
 
 **执行者会遵守我的项目规则 / 环境吗？**
 `baton status` 会报告 `rules.unseen`（目标原生不会加载的规则文件）；若你用了 [rulesync](https://github.com/dyoshikawa/rulesync)，还会报告生成配置是否同步。需要时加 `--rules pointer`，让执行者先去读那些文件。更稳妥的做法是维护共享的 `AGENTS.md`，并用 rulesync 把 MCP/skills/hooks 同步到各家 CLI。
