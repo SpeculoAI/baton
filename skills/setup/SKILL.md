@@ -36,6 +36,10 @@ baton version
 
 Show the version. Do not start MCP yourself.
 
+## Optional Worktrunk for isolation
+
+When Worktrunk (`wt`) is missing from PATH, `baton install` and `baton update` each ask once in an interactive TTY whether to install it. Runtime commands never prompt to install it. With `--isolate`, Baton uses Worktrunk when available and otherwise silently falls back to a minimal Git worktree under `$BATON_HOME/worktrees/`. Prefer Worktrunk if the project needs dependency installation or other environment setup in isolated tasks. See the provider options in [baton-rescue](../baton-rescue/SKILL.md#isolation-providers).
+
 ## GUI hosts
 
 Apps launched from the Dock, such as the Cursor IDE, often do not inherit an nvm or volta PATH. If `baton version` works in a terminal but MCP cannot start, put the absolute path from `command -v baton` into that app's MCP config as `command`, with args `["mcp"]`.
@@ -44,5 +48,5 @@ Apps launched from the Dock, such as the Cursor IDE, often do not inherit an nvm
 
 Reload the plugin (new session) so MCP picks up tools. Then:
 
-- One bounded handoff → `baton-rescue` (supports `--scope`, `worktree add` then `start --cwd`, Cursor/Codex/Claude `--model`)
+- One bounded handoff → `baton-rescue` (supports `--scope`, `--isolate`, Cursor/Codex/Claude `--model`)
 - Several jobs / dependencies / review → `baton-orchestrate`

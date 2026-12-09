@@ -139,7 +139,7 @@ test("rescue: --model + scope_violation terminal state; orchestrate brief covers
   assert.match(orchestrate, /worktree/);
   assert.match(
     orchestrate,
-    /agents, start, wait, status, result, tail, reply, cancel, ls, worktree/,
+    /agents, start, wait, status, result, tail, reply, cancel, ls, diff, apply/,
   );
 });
 
@@ -164,10 +164,7 @@ test("skills: --isolate and dirty_worktree guidance (#51)", () => {
     /Do \*\*not\*\* pick `--allow-dirty` on your own|do not choose `--allow-dirty` yourself/i,
   );
   assert.match(rescue, /uncommitted/i);
-  assert.match(rescue, /worktree\.gitignore_updated|gitignore_updated/);
   assert.match(orchestrate, /start --isolate/);
-  assert.match(orchestrate, /worktree rm[\s\S]{0,40}--force/);
-  assert.match(rescue, /worktree rm[\s\S]{0,40}--force/);
 });
 
 test("setup: Node >= 20.17; installs the global package when the command is missing", () => {
@@ -181,13 +178,30 @@ test("setup: Node >= 20.17; installs the global package when the command is miss
   assert.match(setup, /--scope/);
 });
 
-test("skills show full .baton.json worktree key (#120) and warn without blocking when CLI is newer (#119)", () => {
+test("worker skills document Worktrunk isolation and the Git fallback", () => {
   for (const name of ["baton-rescue", "baton-orchestrate"]) {
     const text = read(name);
-    assert.ok(
-      text.includes('{"worktree":{"post_create":["pnpm install --offline --frozen-lockfile"]}}'),
-      name,
-    );
+    assert.doesNotMatch(text, /\.baton\.json|pnpm install --offline|baton worktree rm/, name);
+    assert.match(text, /--isolate/, name);
+    assert.ok(text.includes("Worktrunk (`wt`)"), name);
+    assert.ok(text.includes('worktree.provider: "worktrunk"'), name);
+    assert.ok(text.includes('worktree.provider: "git"'), name);
+    assert.ok(text.includes("$BATON_HOME/worktrees/"), name);
+    assert.match(text, /BATON_WORKTREE_PROVIDER/, name);
+    assert.match(text, /--rules off/, name);
+  }
+});
+
+test("references omit retired worktree setup instructions", () => {
+  for (const name of ["reference.md", "reference.zh-CN.md"]) {
+    const text = fs.readFileSync(new URL(`../../docs/${name}`, import.meta.url), "utf8");
+    assert.doesNotMatch(text, /pnpm install --offline|\.baton\.json/, name);
+  }
+});
+
+test("skills warn without blocking when CLI is newer (#119)", () => {
+  for (const name of ["baton-rescue", "baton-orchestrate"]) {
+    const text = read(name);
     assert.match(text, /newer version than this skill[\s\S]{0,160}restart/i, name);
     assert.match(text, /do not self-update[\s\S]{0,80}do not block/i, name);
   }

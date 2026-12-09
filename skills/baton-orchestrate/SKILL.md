@@ -127,16 +127,21 @@ Everything else: notify and keep going.
 
 ## Workspace isolation
 
-For write jobs in a git repo, pass `--isolate` on each `baton start` so the job runs in a fresh worktree from `HEAD`. `status` / `wait` report `worktree.path` and `worktree.branch`. Changes stay in that worktree until applied. Review them with `baton diff <id> --stat` (full patch without `--stat`) instead of running git in the worktree yourself. Once a job passes review, bring it back with `baton apply <id> --remove` **only when the user agreed, or asked up front for accepted jobs to be applied**: it creates one local commit on the user's current branch (never pushes) and deletes the worktree and branch. Tell the user the commit sha and that `git revert <sha>` undoes it. If the user supplies a commit message and your Baton version supports it, pass `--message <msg>` or `--message-file <path>` on the CLI, or `message` to MCP `task_apply`. If `apply` refuses (staged changes, overlapping uncommitted files, conflict, operation in progress), relay the reason and paths; do not merge another way. Apply jobs one at a time. If `worktree.gitignore_updated` is true, remind them to commit `.gitignore`.
+For write jobs in a git repo, pass `--isolate` on each `baton start` so the job runs in a fresh worktree from `HEAD`. `status` / `wait` report `worktree.path` and `worktree.branch`. Changes stay in that worktree until applied. Review them with `baton diff <id> --stat` (full patch without `--stat`) instead of running git in the worktree yourself. Once a job passes review, bring it back with `baton apply <id> --remove` **only when the user agreed, or asked up front for accepted jobs to be applied**: it creates one local commit on the user's current branch (never pushes) and deletes the worktree and branch. Tell the user the commit sha and that `git revert <sha>` undoes it. If the user supplies a commit message and your Baton version supports it, pass `--message <msg>` or `--message-file <path>` on the CLI, or `message` to MCP `task_apply`. If `apply` refuses (staged changes, overlapping uncommitted files, conflict, operation in progress), relay the reason and paths; do not merge another way. Apply jobs one at a time.
 
 ```
 baton start --isolate --target <t> --prompt "<handoff brief>" ...
 baton diff <id> --stat             # what the job changed
 baton apply <id> --remove          # with the user's consent: one local commit, then remove the worktree
-baton worktree rm <name-or-path> [-f|--force]  # clean/merged by default; --force discards dirty/unmerged (user consent only); does not cascade from task prune
 ```
 
-`--isolate` uses the same `.baton.json` `"worktree"` config (`copy` / `symlink` / `post_create`, e.g. `{"worktree":{"copy":[".env"],"symlink":["node_modules"],"post_create":["npm ci"]}}`) as `baton worktree add`. Manual `worktree add` then `start --cwd` still works; prefer `--isolate` for new jobs. In-place write on a dirty tree returns `dirty_worktree` — ask the host before `--allow-dirty`. If isolation is unavailable, say so up front: the main session must not modify the shared tree until the run ends or is cancelled. Symlinking `node_modules` can cross-contaminate when branches diverge — prefer `post_create` install when unsure. In a pnpm workspace, add `.baton.json` with `{"worktree":{"post_create":["pnpm install --offline --frozen-lockfile"]}}` so each worktree gets its own `node_modules`; otherwise a worker's pnpm run can rewrite the main repo's `node_modules/.bin` to point into the worktree. If `apply --remove` or `worktree rm` returns a `warning` about `node_modules/.bin`, relay it: the user must run `pnpm install --force` in the main repo.
+- **Worktrunk (`wt`)** is selected automatically when available on PATH (`worktree.provider: "worktrunk"`). It honors `.config/wt.toml` and `.worktreeinclude` for environment setup, including copy-on-write (CoW) copies and hooks. Baton preserves Worktrunk's hook approval requirements.
+- **Git fallback.** Without `wt`, Baton silently creates a minimal external Git worktree under `$BATON_HOME/worktrees/` (`worktree.provider: "git"`). Metadata lives in `<git-dir>/baton.json`. Baton writes no metadata files into the working tree and never changes `.gitignore`. The Git provider installs no dependencies and copies no untracked files. Use Worktrunk for environment setup when available, or have the host AI or worker prepare the environment before running checks.
+- Set `BATON_WORKTREE_PROVIDER=wt|worktrunk|git` to override selection. Explicit `wt` or `worktrunk` stops with an error if `wt` is missing from PATH.
+- To skip automatic `rulesync generate` in the isolated worktree, pass `--rules off`.
+- When `wt` is missing, `baton install` and `baton update` each ask once in an interactive TTY whether to install it. Runtime commands never prompt to install it.
+
+In-place write on a dirty tree returns `dirty_worktree`. Relay `dirty_paths` and ask the user to choose `--isolate` or `--allow-dirty`. Get explicit consent before using `--allow-dirty`. If isolation is unavailable, say so up front. The main session must avoid modifying the shared tree until the run ends or is cancelled.
 
 `--scope` is a **mistake fence** (post-check of net changes vs globs), not a security sandbox. Prefer stacking with `--isolate`: shared cwd without isolation can attribute other writers’ edits to the task.
 
@@ -161,7 +166,7 @@ Goal:
 <user goal verbatim>
 
 Rules:
-- Command: baton (agents, start, wait, status, result, tail, reply, cancel, ls, worktree)
+- Command: baton (agents, start, wait, status, result, tail, reply, cancel, ls, diff, apply)
 - Hold: dependency graph, task_id per job, results, rework counts
 - Do not implement worker coding tasks yourself
 - Use the Handoff brief template in the baton-orchestrate skill for each worker prompt. For independent reviews and adversarial checks, give only the goal and scope. Omit the host's conclusions.
