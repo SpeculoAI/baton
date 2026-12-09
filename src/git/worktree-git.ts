@@ -25,14 +25,17 @@ export type WorktreeProvider = {
   remove(input: RemoveWorktreeInput): string | null;
 };
 
-export function gitWorktreePath(repo: string, worktreesDir: string, name: string): string {
-  if (!/^[A-Za-z0-9._-]+$/.test(name) || name === "." || name === "..")
-    throw new Error(`Invalid worktree name: ${name}`);
-
+function gitWorktreeRepoDir(repo: string, worktreesDir: string): string {
   const realRepo = fs.realpathSync.native(repo);
   const slug = path.basename(realRepo).replace(/[^A-Za-z0-9._-]+/g, "-") || "repo";
   const hash = createHash("sha256").update(realRepo).digest("hex").slice(0, 8);
-  return path.resolve(worktreesDir, `${slug}-${hash}`, name);
+  return path.resolve(worktreesDir, `${slug}-${hash}`);
+}
+
+export function gitWorktreePath(repo: string, worktreesDir: string, name: string): string {
+  if (!/^[A-Za-z0-9._-]+$/.test(name) || name === "." || name === "..")
+    throw new Error(`Invalid worktree name: ${name}`);
+  return path.join(gitWorktreeRepoDir(repo, worktreesDir), name);
 }
 
 function resolveFuturePath(candidate: string): string {
@@ -64,6 +67,33 @@ export function worktreeRemovalProblems({
   return problems;
 }
 
+function removeEmptyWorktreeParents(repo: string, worktreePath: string): string | null {
+  if (!path.isAbsolute(worktreePath)) return null;
+  const repoDir = path.dirname(path.normalize(worktreePath));
+  const worktreesDir = path.dirname(repoDir);
+  try {
+    // 旧任务及 Worktrunk 回退也会走 Git 清理，只回收 Git provider 布局的父目录。
+    if (
+      path.basename(worktreesDir) !== "worktrees" ||
+      repoDir !== gitWorktreeRepoDir(repo, worktreesDir) ||
+      !fs.lstatSync(worktreesDir, { throwIfNoEntry: false })?.isDirectory()
+    )
+      return null;
+
+    for (const dir of [repoDir, worktreesDir]) {
+      try {
+        if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) fs.rmdirSync(dir);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
+      }
+    }
+    return null;
+  } catch (error) {
+    return `Could not remove empty worktree parents: ${String(error)}`;
+  }
+}
+
 function removeGitWorktree(input: RemoveWorktreeInput): string | null {
   const { repo, path: worktreePath, branch } = input;
   const errors: string[] = [];
@@ -92,7 +122,8 @@ function removeGitWorktree(input: RemoveWorktreeInput): string | null {
   }
 
   const problems = worktreeRemovalProblems(input);
-  return problems.length ? [...errors, ...problems].join("; ") : null;
+  if (problems.length) return [...errors, ...problems].join("; ");
+  return removeEmptyWorktreeParents(repo, worktreePath);
 }
 
 export const gitWorktreeProvider: WorktreeProvider = {

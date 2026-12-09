@@ -20,22 +20,18 @@ import {
   StartInputSchema,
   WriteSafetySchema,
 } from "#src/core/command-schemas";
-import { dirtyPaths, gitRepoRoot, gitSnapshot, snapshotToBaseline } from "#src/git/git";
+import {
+  assertNotNestedWorktree,
+  dirtyPaths,
+  gitRepoRoot,
+  gitSnapshot,
+  resolveRepoRoot,
+  snapshotToBaseline,
+} from "#src/git/git";
 import { normalizeScopeInput, scopePromptPrefix } from "#src/git/scope";
 import { loadExcerpts, renderExcerpts } from "#src/git/snippets";
-import {
-  addWorktree,
-  applyTree,
-  assertNotNestedWorktree,
-  batonWorktreeExemptPaths,
-  diffTrees,
-  forkPoint,
-  headSha,
-  netTree,
-  removeTaskWorktree,
-  resolveRepoRoot,
-  staleBinWarning,
-} from "#src/git/worktree";
+import { removeTaskWorktree, resolveWorktreeProvider } from "#src/git/worktree";
+import { applyTree, diffTrees, forkPoint, netTree } from "#src/git/worktree-patch";
 import {
   buildRulesyncReport,
   discoverRules,
@@ -46,6 +42,7 @@ import {
   rulesPointer,
   unseenRules,
 } from "#src/rules/rules";
+import { applyWorktreeRulesync } from "#src/rules/worktree-rulesync";
 import { isAlive, killGroup } from "#src/shared/process";
 import { redact } from "#src/shared/redact";
 import type {
@@ -64,6 +61,7 @@ import type {
 } from "#src/types";
 
 import {
+  batonHome,
   readMeta,
   writeMeta,
   writeTurn,
@@ -195,73 +193,67 @@ export async function start(raw: StartInput): Promise<StartResult> {
   // Dirty-tree guard: in-place write only. --isolate skips this.
   if (writeMode && !input.isolate && !input.allowDirty) {
     const dirty = dirtyPaths(cwd);
-    if (dirty) {
-      const exempt = batonWorktreeExemptPaths(cwd);
-      const filtered = dirty.filter((p) => !exempt.has(p));
-      if (filtered.length) {
-        const truncated = filtered.length > DIRTY_PATHS_CAP;
-        return {
-          status: "dirty_worktree",
-          summary:
-            "Working tree has uncommitted changes; refuse in-place write. Use --isolate (starts from HEAD, ignores uncommitted changes) or --allow-dirty to proceed.",
-          dirty_paths: truncated ? filtered.slice(0, DIRTY_PATHS_CAP) : filtered,
-          ...(truncated ? { dirty_paths_truncated: true } : {}),
-        };
-      }
+    if (dirty?.length) {
+      const truncated = dirty.length > DIRTY_PATHS_CAP;
+      return {
+        status: "dirty_worktree",
+        summary:
+          "Working tree has uncommitted changes; refuse in-place write. Use --isolate (starts from HEAD, ignores uncommitted changes) or --allow-dirty to proceed.",
+        dirty_paths: truncated ? dirty.slice(0, DIRTY_PATHS_CAP) : dirty,
+        ...(truncated ? { dirty_paths_truncated: true } : {}),
+      };
     }
   }
 
   const task_id = randomUUID();
-  const source_cwd = cwd;
+  const repo = input.isolate ? gitRepoRoot(cwd) : null;
+  if (input.isolate && !repo) throw new Error("--isolate requires a git repository.");
+
   let taskCwd = cwd;
   let worktree: TaskMeta["worktree"];
-  let warning: TaskMeta["warning"];
-  if (input.isolate) {
-    if (!gitRepoRoot(cwd)) throw new Error("--isolate requires a git repository.");
-    try {
-      assertNotNestedWorktree(cwd);
-    } catch (error) {
-      throw new Error(`${(error as Error).message} Drop --isolate or run from the main checkout.`);
-    }
-    const repo = resolveRepoRoot(cwd);
-    const short = task_id.replace(/-/g, "").slice(0, 8);
-    const name = `task-${short}`;
-    const added = addWorktree(cwd, {
-      name,
-      branch: `baton/${name}`,
-      base: "HEAD",
-      warnMissingPostCreate: true,
-    });
-    warning = added.warning;
-    const realCwd = fs.realpathSync.native(cwd);
-    const realRepo = fs.realpathSync.native(repo);
-    const rel = path.relative(realRepo, realCwd);
-    if (rel.startsWith("..") || path.isAbsolute(rel)) {
-      throw new Error("--isolate cwd must be inside the repository.");
-    }
-    taskCwd = rel ? path.join(added.path, rel) : added.path;
-    if (!fs.existsSync(taskCwd) || !fs.statSync(taskCwd).isDirectory()) {
-      throw new Error(`--isolate could not map cwd into worktree: ${rel || "."}`);
-    }
-    worktree = {
-      path: added.path,
-      branch: added.branch,
-      source_cwd,
-      gitignore_updated: added.gitignore_updated,
-      base_sha: headSha(added.path),
-    };
-  }
-  if (resolved.warnings.length) {
-    const note = resolved.warnings.join("; ");
-    warning = warning ? `${warning}; ${note}` : note;
-  }
-
   let prepared: ReturnType<typeof prepareTurnPrompt>;
   try {
+    if (repo) {
+      try {
+        assertNotNestedWorktree(cwd);
+      } catch (error) {
+        throw new Error(
+          `${(error as Error).message} Drop --isolate or run from the main checkout.`,
+        );
+      }
+      const short = task_id.replace(/-/g, "").slice(0, 8);
+      const name = `task-${short}`;
+      const created = resolveWorktreeProvider().create({
+        repo,
+        name,
+        branch: `baton/${name}`,
+        base: "HEAD",
+        worktreesDir: path.join(batonHome(), "worktrees"),
+      });
+      worktree = {
+        provider: created.provider,
+        path: created.path,
+        branch: created.branch,
+        source_cwd: cwd,
+        base_sha: created.baseSha,
+      };
+      applyWorktreeRulesync(repo, created.path, { disabled: rulesMode === "off" });
+
+      const realCwd = fs.realpathSync.native(cwd);
+      const realRepo = fs.realpathSync.native(repo);
+      const rel = path.relative(realRepo, realCwd);
+      if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+        throw new Error("--isolate cwd must be inside the repository.");
+      }
+      taskCwd = path.join(created.path, rel);
+      if (!fs.statSync(taskCwd, { throwIfNoEntry: false })?.isDirectory()) {
+        throw new Error(`--isolate could not map cwd into worktree: ${rel || "."}`);
+      }
+    }
     prepared = prepareTurnPrompt(taskCwd, input.prompt, input.files);
   } catch (error) {
-    if (worktree) {
-      const problem = removeTaskWorktree(source_cwd, worktree.path, worktree.branch);
+    if (repo && worktree) {
+      const problem = removeTaskWorktree({ repo, ...worktree });
       if (problem)
         throw new Error(`${(error as Error).message} Worktree cleanup failed: ${problem}`, {
           cause: error,
@@ -269,6 +261,7 @@ export async function start(raw: StartInput): Promise<StartResult> {
     }
     throw error;
   }
+  const warning = resolved.warnings.join("; ");
 
   let scope_baseline: TaskMeta["scope_baseline"];
   let readonly_baseline: TaskMeta["readonly_baseline"];
@@ -626,12 +619,15 @@ export function apply(
         }
       : { task_id: id, status: "nothing_to_apply", repo, removed: false };
     if (options.remove) {
-      const problem = removeTaskWorktree(repo, worktree.path, worktree.branch);
+      const problem = removeTaskWorktree({
+        repo,
+        path: worktree.path,
+        branch: worktree.branch,
+        provider: worktree.provider,
+      });
       result.removed = problem === null;
       if (problem)
         result.warning = `Applied, but could not fully remove ${worktree.path} or branch ${worktree.branch}: ${problem}`;
-      const stale = staleBinWarning(repo, worktree.path);
-      if (stale) result.warning = result.warning ? `${result.warning} ${stale}` : stale;
     }
     return result;
   } finally {

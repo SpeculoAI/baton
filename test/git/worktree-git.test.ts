@@ -32,7 +32,7 @@ function setup(t: TestContext) {
     name: "task-1",
     branch: "baton/task-1",
     base: "HEAD",
-    worktreesDir: path.join(home, "external"),
+    worktreesDir: path.join(home, "worktrees"),
   };
 }
 
@@ -134,11 +134,35 @@ test("Git 删除工作树和分支，可重复清理", (t) => {
   const removal = { repo: input.repo, path: created.path, branch: created.branch };
   assert.equal(gitWorktreeProvider.remove(removal), null);
   assert.equal(fs.existsSync(created.path), false);
+  assert.equal(fs.existsSync(path.dirname(created.path)), false);
+  assert.equal(fs.existsSync(input.worktreesDir), false);
   assert.notEqual(
     git(input.repo, ["show-ref", "--verify", "--quiet", `refs/heads/${created.branch}`]).status,
     0,
   );
   assert.equal(gitWorktreeProvider.remove(removal), null);
+});
+
+test("Git 清理保留非空父目录和非 Baton 布局的父目录", (t) => {
+  const input = setup(t);
+  const first = gitWorktreeProvider.create(input);
+  const second = gitWorktreeProvider.create({ ...input, name: "task-2", branch: "baton/task-2" });
+  const keep = path.join(input.worktreesDir, "keep");
+  fs.writeFileSync(keep, "保留");
+
+  assert.equal(gitWorktreeProvider.remove({ repo: input.repo, ...first }), null);
+  assert.ok(fs.existsSync(second.path));
+  assert.equal(gitWorktreeProvider.remove({ repo: input.repo, ...second }), null);
+  assert.equal(fs.existsSync(path.dirname(second.path)), false);
+  assert.equal(fs.readFileSync(keep, "utf8"), "保留");
+
+  const other = path.join(input.worktreesDir, "other", "manual");
+  mustGit(input.repo, ["worktree", "add", "-b", "manual", other]);
+  assert.equal(
+    gitWorktreeProvider.remove({ repo: input.repo, path: other, branch: "manual" }),
+    null,
+  );
+  assert.equal(fs.statSync(path.dirname(other)).isDirectory(), true);
 });
 
 test("Git 清理返回尚未删除的路径和分支", (t) => {

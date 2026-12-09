@@ -2,7 +2,6 @@
 import fs from "node:fs";
 import { parseArgs } from "node:util";
 
-import { which } from "#src/adapters/common";
 import {
   ApplyInputSchema,
   CancelInputSchema,
@@ -20,9 +19,6 @@ import {
   StatusInputSchema,
   TailInputSchema,
   WaitInputSchema,
-  WorktreeAddInputSchema,
-  WorktreeLsInputSchema,
-  WorktreeRmInputSchema,
 } from "#src/core/command-schemas";
 import {
   agents,
@@ -38,18 +34,11 @@ import {
   apply,
   result as turnResult,
 } from "#src/core/tasks";
-import { addWorktree, listWorktrees, removeWorktree } from "#src/git/worktree";
 import { detectedHosts, hasInstallRecord, runInstall } from "#src/install/install";
-import {
-  COMMANDS,
-  commandList,
-  hasSubcommand,
-  isCommand,
-  renderHelp,
-  wantsHelp,
-} from "#src/install/usage";
+import { COMMANDS, commandList, isCommand, renderHelp, wantsHelp } from "#src/install/usage";
 import { channelPrompt, findAiglobal } from "#src/rules/rulesync-channel";
 import { mappedAgents, rulesInit, type RulesInitResult } from "#src/rules/rulesync-setup";
+import { which } from "#src/shared/process";
 import { redact } from "#src/shared/redact";
 import { packageVersion } from "#src/shared/version";
 
@@ -61,17 +50,14 @@ async function main(): Promise<void> {
     const sub = command === "help" ? args[1] : undefined;
     if (name === undefined) process.stdout.write(renderHelp());
     else if (isCommand(name)) {
-      if (sub === undefined) process.stdout.write(renderHelp(name));
-      else if (hasSubcommand(name, sub)) process.stdout.write(renderHelp(name, sub));
-      else throw new Error(`Usage: ${COMMANDS[name].usage}`);
+      if (sub !== undefined) throw new Error(`Usage: ${COMMANDS[name].usage}`);
+      process.stdout.write(renderHelp(name));
     } else throw new Error(commandList);
     return;
   }
   // Before parsing, so `start --help` neither trips strict parsing nor waits on stdin.
   if (isCommand(command) && wantsHelp(args)) {
-    process.stdout.write(
-      renderHelp(command, hasSubcommand(command, args[0]) ? args[0] : undefined),
-    );
+    process.stdout.write(renderHelp(command));
     return;
   }
   if (command === "_supervise") {
@@ -286,39 +272,9 @@ async function main(): Promise<void> {
     });
     result = await cancel(parsed.taskId);
   } else if (command === "worktree") {
-    const [action, ...rest] = args;
-    if (action === "add") {
-      const { values, positionals } = parseArgs({
-        args: rest,
-        allowPositionals: true,
-        options: COMMANDS.worktree.subcommands.add.options,
-      });
-      if (positionals.length) throw new Error("worktree add takes no positional arguments.");
-      const parsed = parseCommandInput(WorktreeAddInputSchema, {
-        name: values.name,
-        branch: values.branch,
-        base: values.base,
-      });
-      result = addWorktree(process.cwd(), parsed);
-    } else if (action === "ls") {
-      const { positionals } = parseArgs({ args: rest, allowPositionals: true, options: {} });
-      if (positionals.length) throw new Error("worktree ls takes no positional arguments.");
-      parseCommandInput(WorktreeLsInputSchema, {});
-      result = { worktrees: listWorktrees(process.cwd()) };
-    } else if (action === "rm") {
-      const { values, positionals } = parseArgs({
-        args: rest,
-        allowPositionals: true,
-        options: COMMANDS.worktree.subcommands.rm.options,
-      });
-      const parsed = parseCommandInput(WorktreeRmInputSchema, {
-        name: positionals.length === 1 ? positionals[0] : "",
-        force: values.force,
-      });
-      result = removeWorktree(process.cwd(), parsed.name, { force: parsed.force });
-    } else {
-      throw new Error("Usage: baton worktree add|ls|rm");
-    }
+    throw new Error(
+      "baton worktree has been removed; use --isolate for task worktrees, or wt / git worktree directly.",
+    );
   } else if (command === "rules") {
     const [action, ...rest] = args;
     if (action !== "init") throw new Error("Usage: baton rules init");

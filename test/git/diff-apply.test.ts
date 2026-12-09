@@ -12,27 +12,23 @@ type Sandbox = ReturnType<typeof sandbox>;
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" });
 
-/** Repo with a copy entry, a symlink entry and an ignored dir, all of which must never reach a diff. */
-function repo(s: Sandbox) {
+function initRepo(s: Sandbox) {
   git(s.cwd, "init", "-q");
   git(s.cwd, "config", "user.email", "t@example.com");
   git(s.cwd, "config", "user.name", "t");
+}
+
+function repo(s: Sandbox) {
+  initRepo(s);
   fs.writeFileSync(path.join(s.cwd, "keep.txt"), "keep\n");
   fs.writeFileSync(path.join(s.cwd, "lines.txt"), "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n");
-  fs.writeFileSync(path.join(s.cwd, ".gitignore"), "build/\n.worktrees/\n");
-  fs.writeFileSync(
-    path.join(s.cwd, ".baton.json"),
-    JSON.stringify({ worktree: { copy: ["local.cfg"], symlink: ["shared"] } }),
-  );
+  fs.writeFileSync(path.join(s.cwd, ".gitignore"), "build/\n");
   git(s.cwd, "add", ".");
   git(s.cwd, "commit", "-qm", "init");
-  // Untracked, not ignored in the main tree: only the exemption keeps them out of the diff.
-  fs.writeFileSync(path.join(s.cwd, "local.cfg"), "secret=1\n");
-  fs.mkdirSync(path.join(s.cwd, "shared"));
-  fs.writeFileSync(path.join(s.cwd, "shared", "x.txt"), "x\n");
 }
 
 async function isolatedTask(s: Sandbox, prompt = "hi"): Promise<TaskMeta> {
+  s.env.BATON_WORKTREE_PROVIDER = "git";
   const started = await s.run("start", "--target", "codex", "--prompt", prompt, "--isolate");
   return s.until(started.task_id);
 }
@@ -67,8 +63,7 @@ test("--isolate records base_sha; diff shows commits, edits and new files, never
   const done = await isolatedTask(s);
   assert.equal(done.worktree?.base_sha, head);
   const wt = done.worktree!.path;
-  assert.ok(fs.existsSync(path.join(wt, "local.cfg")));
-  assert.ok(fs.lstatSync(path.join(wt, "shared")).isSymbolicLink());
+  assert.equal(done.worktree?.provider, "git");
   workerChanges(wt);
   const before = worktreeState(wt);
 
@@ -76,15 +71,7 @@ test("--isolate records base_sha; diff shows commits, edits and new files, never
   assert.match(patch, /diff --git a\/committed\.txt b\/committed\.txt/);
   assert.match(patch, /\+edited/);
   assert.match(patch, /diff --git a\/new\.txt b\/new\.txt/);
-  for (const hidden of [
-    ".baton-worktree.json",
-    "local.cfg",
-    "shared",
-    "build/out.txt",
-    ".gitignore",
-  ]) {
-    assert.doesNotMatch(patch, new RegExp(`b/${hidden.replace(/[.]/g, "\\.")}`), hidden);
-  }
+  assert.doesNotMatch(patch, /b\/(?:build\/out\.txt|\.gitignore|\.baton-worktree\.json)/);
   const stat = await text(s, "diff", done.task_id, "--stat");
   assert.match(stat, /committed\.txt/);
   assert.match(stat, /keep\.txt/);
@@ -110,7 +97,7 @@ test("diff with no changes is empty; a task without --isolate is refused", async
   });
 });
 
-test("an older task without base_sha falls back to merge-base", async (t) => {
+test("旧任务通过 merge-base 计算改动，忽略旧标记并可清理工作树", async (t) => {
   const s = sandbox(t);
   repo(s);
   const done = await isolatedTask(s);
@@ -119,8 +106,18 @@ test("an older task without base_sha falls back to merge-base", async (t) => {
   const file = path.join(s.dir(done.task_id), "meta.json");
   const meta = JSON.parse(fs.readFileSync(file, "utf8")) as TaskMeta;
   delete meta.worktree!.base_sha;
+  delete meta.worktree!.provider;
+  meta.worktree!.gitignore_updated = true;
+  fs.writeFileSync(path.join(done.worktree!.path, ".baton-worktree.json"), "{}");
+
   fs.writeFileSync(file, JSON.stringify(meta));
   assert.equal(await text(s, "diff", done.task_id), expected);
+  const applied = await s.run<Applied>("apply", done.task_id, "--remove");
+  assert.equal(applied.status, "applied");
+  assert.deepEqual(applied.files, ["committed.txt", "keep.txt", "new.txt"]);
+  assert.equal(applied.removed, true);
+  assert.equal(fs.existsSync(done.worktree!.path), false);
+  assert.equal(branchExists(s.cwd, done.worktree!.branch), false);
 });
 
 type Applied = {
@@ -226,41 +223,14 @@ for (const hadSuccess of [true, false]) {
   });
 }
 
-test("diff and apply exclude ignored copy and symlink entries and preserve tracked exemptions (#95)", async (t) => {
+test("apply 生成一笔带任务信息的提交并保留工作树", async (t) => {
   const s = sandbox(t);
   repo(s);
-  fs.appendFileSync(path.join(s.cwd, ".gitignore"), "node_modules\n.env.local\n.env.tracked\n");
-  fs.writeFileSync(
-    path.join(s.cwd, ".baton.json"),
-    JSON.stringify({
-      worktree: { copy: ["local.cfg", ".env.local", ".env*"], symlink: ["shared", "node_modules"] },
-    }),
-  );
-  fs.writeFileSync(path.join(s.cwd, ".env.tracked"), "tracked\n");
-  git(s.cwd, "add", "-f", ".env.tracked");
-  git(s.cwd, "add", ".gitignore", ".baton.json");
-  git(s.cwd, "commit", "-qm", "configure worktree exemptions");
-  fs.mkdirSync(path.join(s.cwd, "node_modules"));
-  fs.writeFileSync(path.join(s.cwd, ".env.local"), "ignored\n");
-  fs.writeFileSync(path.join(s.cwd, ".env.example"), "untracked\n");
-
+  fs.writeFileSync(path.join(s.cwd, "local.cfg"), "source only\n");
   const done = await isolatedTask(s);
   const wt = done.worktree!.path;
-  assert.ok(fs.lstatSync(path.join(wt, "node_modules")).isSymbolicLink());
-  assert.equal(fs.readFileSync(path.join(wt, ".env.local"), "utf8"), "ignored\n");
-  assert.equal(fs.readFileSync(path.join(wt, ".env.example"), "utf8"), "untracked\n");
-  assert.equal(git(wt, "check-ignore", ".env.local", "node_modules"), ".env.local\nnode_modules\n");
-  fs.writeFileSync(path.join(wt, ".env.tracked"), "worker edit\n");
   workerChanges(wt);
   const patch = await text(s, "diff", done.task_id);
-  assert.deepEqual(patch.match(/^diff --git .*$/gm), [
-    "diff --git a/committed.txt b/committed.txt",
-    "diff --git a/keep.txt b/keep.txt",
-    "diff --git a/new.txt b/new.txt",
-  ]);
-  const stat = await text(s, "diff", done.task_id, "--stat");
-  assert.match(stat, /3 files changed/);
-  assert.doesNotMatch(stat, /node_modules|\.env|local\.cfg|shared|build|\.baton/);
   const before = worktreeState(wt);
   const head = git(s.cwd, "rev-parse", "HEAD").trim();
 
@@ -281,12 +251,11 @@ test("diff and apply exclude ignored copy and symlink entries and preserve track
     "committed.txt,keep.txt,new.txt",
   );
   assert.equal(git(s.cwd, "diff", "--binary", head, "HEAD"), patch);
-  assert.equal(git(s.cwd, "show", "HEAD:.env.tracked"), "tracked\n");
   assert.equal(fs.readFileSync(path.join(s.cwd, "keep.txt"), "utf8"), "keep\nedited\n");
   assert.deepEqual(worktreeState(wt), before);
   assert.ok(fs.existsSync(wt));
   assert.ok(branchExists(s.cwd, done.worktree!.branch));
-  // Untracked local.cfg / shared in the source were never touched or committed.
+  // 源仓库中的未跟踪文件仍留在原处。
   assert.match(git(s.cwd, "status", "--porcelain"), /\?\? local\.cfg/);
 });
 
@@ -390,14 +359,8 @@ test("apply --remove deletes the worktree and branch; nothing_to_apply also remo
 
   const empty = await isolatedTask(s);
   const head = git(s.cwd, "rev-parse", "HEAD");
-  // pnpm rewrote a main-repo shim from inside the worktree (#107): removal must say so.
-  fs.mkdirSync(path.join(s.cwd, "node_modules", ".bin"), { recursive: true });
-  fs.writeFileSync(
-    path.join(s.cwd, "node_modules", ".bin", "eslint"),
-    `exec node "${empty.worktree!.path}/node_modules/eslint/bin/eslint.js"\n`,
-  );
   const nothing = await s.run<Applied>("apply", empty.task_id, "--remove");
-  assert.match(nothing.warning ?? "", /node_modules\/\.bin\/eslint.*pnpm install --force/);
+  assert.equal(nothing.warning, undefined);
   assert.equal(nothing.status, "nothing_to_apply");
   assert.equal(nothing.removed, true, JSON.stringify(nothing));
   assert.equal(git(s.cwd, "rev-parse", "HEAD"), head);
@@ -405,9 +368,35 @@ test("apply --remove deletes the worktree and branch; nothing_to_apply also remo
   assert.equal(branchExists(s.cwd, empty.worktree!.branch), false);
 });
 
+test("空树提交可作为隔离任务的起点，diff 和 apply --remove 可带回首个文件 (#140)", async (t) => {
+  const s = sandbox(t);
+  initRepo(s);
+  git(s.cwd, "commit", "--allow-empty", "-qm", "empty");
+  assert.equal(git(s.cwd, "ls-tree", "HEAD"), "");
+  const head = git(s.cwd, "rev-parse", "HEAD").trim();
+  const done = await isolatedTask(s);
+  assert.equal(done.status, "success");
+  assert.equal(done.worktree?.base_sha, head);
+  const wt = done.worktree!.path;
+  fs.writeFileSync(path.join(wt, "first.txt"), "first\n");
+  assert.match(
+    await text(s, "diff", done.task_id),
+    /diff --git a\/first\.txt b\/first\.txt[\s\S]*\+first/,
+  );
+  const applied = await s.run<Applied>("apply", done.task_id, "--remove");
+  assert.equal(applied.status, "applied");
+  assert.deepEqual(applied.files, ["first.txt"]);
+  assert.equal(applied.removed, true);
+  assert.equal(git(s.cwd, "rev-parse", "HEAD^").trim(), head);
+  assert.equal(git(s.cwd, "show", "HEAD:first.txt"), "first\n");
+  assert.equal(fs.existsSync(wt), false);
+  assert.equal(branchExists(s.cwd, done.worktree!.branch), false);
+});
+
 test("apply refuses a running task and a task without --isolate", async (t) => {
   const s = sandbox(t);
   repo(s);
+  s.env.BATON_WORKTREE_PROVIDER = "git";
   s.env.FAKE_SLEEP = "2";
   const started = await s.run("start", "--target", "codex", "--prompt", "hi", "--isolate");
   assert.match(await refused(s, "apply", started.task_id), /Task is running/);

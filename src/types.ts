@@ -109,10 +109,12 @@ export type TaskMeta = {
   allow_dirty?: boolean;
   /** Present when the task was started with --isolate. */
   worktree?: {
+    provider?: "worktrunk" | "git";
     path: string;
     branch: string;
     source_cwd: string;
-    gitignore_updated: boolean;
+    /** Legacy field from older Baton versions; omitted for external worktrees. */
+    gitignore_updated?: boolean;
     /** Commit the worktree was created from; `diff` / `apply` compare against it. */
     base_sha?: string;
   };
