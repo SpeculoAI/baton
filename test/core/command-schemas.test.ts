@@ -30,6 +30,8 @@ import {
   WaitInputSchema,
   WriteSafetySchema,
 } from "#src/core/command-schemas";
+import { reply } from "#src/core/tasks";
+import { sandbox } from "#test/helpers";
 
 const fail = (
   schema: Parameters<typeof parseCommandInput>[0],
@@ -244,6 +246,7 @@ test("apply rejects malformed trailers and reserved keys", () => {
     "Note: \t",
     "Note: first\nsecond",
     "Note: first\rsecond",
+    "Note: first\0second",
     "\nNote: value",
     "Note: value\n",
     "\rNote: value",
@@ -273,6 +276,7 @@ test("apply blocks dangerous env names and prefixes regardless of case", () => {
     "Path",
     "pathext",
     "home",
+    "xdg_config_home",
     "userprofile",
     "shell",
     "comspec",
@@ -328,6 +332,27 @@ test("apply validates and preserves an own __proto__ env entry", () => {
     { taskId: "t", env: { ["__proto__"]: { value: "hidden_proto_value" } } },
     undefined,
     ["hidden_proto_value"],
+  );
+});
+
+test("reply rejects invalid effort before looking up the task", async (t) => {
+  const { home } = sandbox(t);
+  const originalEnv = process.env;
+  process.env = { ...originalEnv, BATON_HOME: home, BATON_DELEGATION: "0" };
+  t.after(() => {
+    process.env = originalEnv;
+  });
+
+  await assert.rejects(
+    () =>
+      Reflect.apply(reply, undefined, [
+        "11111111-1111-4111-8111-111111111111",
+        "next",
+        "host",
+        undefined,
+        { effort: "max" },
+      ]),
+    /Unknown effort\./,
   );
 });
 

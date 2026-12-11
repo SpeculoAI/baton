@@ -106,7 +106,7 @@ function applyBlocker(repo: string, files: string[]): string | null {
 export function formatCommitMessage(repo: string, body: string, trailers: string[]): string {
   const cleanBody = body.replace(/(?:\r?\n[ \t]*)+$/, "");
   const commentChar = Array.from({ length: 127 }, (_, i) => String.fromCharCode(i + 1)).find(
-    (char) => char !== "\n" && char !== "\r" && !cleanBody.includes(char),
+    (char) => !/[\s"\\]/.test(char) && !cleanBody.includes(char),
   );
   if (!commentChar)
     throw new Error("No unused single-byte Git comment character in commit message.");
@@ -207,7 +207,7 @@ function rollbackPaths(
       fs.rmdirSync(path.join(repo, dir));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT" && code !== "ENOTEMPTY") throw error;
+      if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
     }
   }
   // 先清理新增文件，再恢复原有布局。回滚时避免 post-checkout 修改工作树。
@@ -271,7 +271,10 @@ export function applyTree(
   });
   if (committed.status !== 0) {
     const failure = "git commit failed";
-    const detail = redact([committed.stderr, committed.stdout].filter(Boolean).join("\n").trim());
+    const detail = redact(
+      [committed.stderr, committed.stdout].filter(Boolean).join("\n").trim(),
+      options?.env,
+    );
     rollback(staged, failure, detail);
     throw new Error(`${failure}; ${repo} is unchanged. ${detail}`.trim());
   }

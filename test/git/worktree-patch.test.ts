@@ -292,6 +292,17 @@ for (const { body, expected, existing } of [
   });
 }
 
+test("正文用尽有效注释字符时拒绝使用空白、引号或反斜杠", (t) => {
+  const { cwd } = repo(t);
+  const body = Array.from({ length: 127 }, (_, i) => String.fromCharCode(i + 1))
+    .filter((char) => !'\t\n\v\f\r "\\'.includes(char))
+    .join("");
+  assert.throws(
+    () => formatCommitMessage(cwd, body, ["Note: value"]),
+    /No unused single-byte Git comment character/,
+  );
+});
+
 test("提交钩子读取暂存变更和专用环境，并可修改提交消息", (t) => {
   const { cwd, hooks, base, tree } = pendingPatch(t);
   const trace = path.join(hooks, "trace");
@@ -426,6 +437,69 @@ for (const hook of ["pre-commit", "commit-msg"]) {
     }
   });
 }
+
+test("提交钩子失败时脱敏专用环境中的裸密钥值", (t) => {
+  const { cwd, hooks, base, tree } = pendingPatch(t);
+  const secret = "private-hook-fixture";
+  fakeBin(
+    hooks,
+    "pre-commit",
+    `
+    console.error(process.env.HOOK_SECRET, process.env.HOOK_LABEL, process.env.SHORT_SECRET);
+    process.exitCode = 1;
+  `,
+  );
+
+  assert.throws(
+    () =>
+      applyTree(cwd, base, tree, "apply task", {
+        env: { HOOK_SECRET: secret, HOOK_LABEL: "public-label", SHORT_SECRET: "abc" },
+      }),
+    (error: Error) => {
+      assert.ok(!error.message.includes(secret));
+      assert.match(error.message, /\[REDACTED\] public-label abc/);
+      return true;
+    },
+  );
+});
+
+test("回滚遇到非空目录的 EEXIST 时继续恢复任务改动", (t) => {
+  const { cwd, hooks, indexFile } = repo(t);
+  write(cwd, "shared", "base\n");
+  const base = commit(cwd, "base");
+  write(cwd, "shared", "patch\n");
+  const dir = path.join(cwd, "new");
+  fs.mkdirSync(dir);
+  write(cwd, "new/task");
+  const tree = netTree(cwd, indexFile);
+  mustGit(cwd, ["restore", "shared"]);
+  fs.rmSync(dir, { recursive: true });
+  const before = state(cwd);
+
+  fakeBin(
+    hooks,
+    "pre-commit",
+    `
+    import fs from "node:fs";
+    fs.writeFileSync("new/untracked", "keep");
+    process.exitCode = 1;
+  `,
+  );
+  const rmdirSync = fs.rmdirSync;
+  t.mock.method(fs, "rmdirSync", (target: fs.PathLike) => {
+    if (target === dir)
+      throw Object.assign(new Error("Directory is not empty"), { code: "EEXIST" });
+    return rmdirSync(target);
+  });
+
+  assert.throws(
+    () => applyTree(cwd, base, tree, "apply task"),
+    /git commit failed; .* is unchanged/,
+  );
+  assert.equal(fs.readFileSync(path.join(dir, "untracked"), "utf8"), "keep");
+  fs.unlinkSync(path.join(dir, "untracked"));
+  assert.deepEqual(state(cwd), before);
+});
 
 test("文件和目录冲突时回滚 Git 移出的冲突文件", (t) => {
   const { cwd, indexFile } = repo(t);

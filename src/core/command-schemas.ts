@@ -170,6 +170,7 @@ const BLOCKED_ENV_NAMES = new Set([
   "PATH",
   "PATHEXT",
   "HOME",
+  "XDG_CONFIG_HOME",
   "USERPROFILE",
   "SHELL",
   "COMSPEC",
@@ -213,7 +214,7 @@ function refineTrailer(trailer: string, ctx: IssueCtx): void {
   const key = trimmed.slice(0, separator);
   if (
     separator < 0 ||
-    /[\r\n]/.test(trailer) ||
+    /[\r\n\0]/.test(trailer) ||
     !/^[A-Za-z0-9-]+$/.test(key) ||
     !trimmed.slice(separator + 1).trim()
   ) {

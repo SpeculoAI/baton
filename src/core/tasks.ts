@@ -710,6 +710,7 @@ export async function reply(
     scopeOnViolation: options?.scopeOnViolation,
     check: options?.check,
     model: options?.model,
+    effort: options?.effort,
   });
   const current = status(id);
   const busy = { task_id: id, status: "busy" as const, summary: "This task is running." };
@@ -809,8 +810,6 @@ export async function reply(
         next.scope_on_violation = options.scopeOnViolation;
       prepared.prompt = `${scopePromptPrefix(next.scope)}${prepared.prompt}`;
     } else if (options?.scopeOnViolation !== undefined) {
-      if (options.scopeOnViolation !== "warn" && options.scopeOnViolation !== "fail")
-        throw new Error("scope-on-violation must be warn or fail.");
       if (!meta.scope?.length)
         throw new Error("--scope-on-violation cannot be used without --scope.");
       next.scope_on_violation = options.scopeOnViolation;
