@@ -12,6 +12,7 @@ import {
   InstallInputSchema,
   LsInputSchema,
   parseCommandInput,
+  parseEnvEntries,
   PruneInputSchema,
   ReplyInputSchema,
   ReportInputSchema,
@@ -30,13 +31,20 @@ import {
   WriteSafetySchema,
 } from "#src/core/command-schemas";
 
-const fail = (schema: Parameters<typeof parseCommandInput>[0], raw: unknown) =>
+const fail = (
+  schema: Parameters<typeof parseCommandInput>[0],
+  raw: unknown,
+  expected?: string,
+  hidden: string[] = [],
+) =>
   assert.throws(
     () => parseCommandInput(schema, raw),
     (error: unknown) => {
-      const message = (error as Error).message;
-      assert.equal(message.includes("\n"), false);
-      assert.equal(message.includes("ZodError"), false);
+      assert.ok(error instanceof Error);
+      assert.equal(error.name, "Error");
+      assert.doesNotMatch(error.message, /[\r\n]|ZodError/);
+      if (expected !== undefined) assert.equal(error.message, expected);
+      for (const value of hidden) assert.equal(error.message.includes(value), false);
       return true;
     },
   );
@@ -56,6 +64,7 @@ test("parseCommandInput accepts a valid start and keeps one-line errors", () => 
       return true;
     },
   );
+  fail(StartInputSchema, { target: "bad\r\ntarget", prompt: "x" }, "Unknown target: bad target");
 });
 
 test("field schemas reject invalid enums", () => {
@@ -184,6 +193,141 @@ test("wait, apply, and rules init encode mutual exclusion", () => {
   assert.equal(
     parseCommandInput(RulesInitInputSchema, { template: true, positionals: [] }).template,
     true,
+  );
+});
+
+test("reply preserves addScope and rejects its combination with scope", () => {
+  const reply = { taskId: "t", prompt: "next" };
+  const addScope = ["src/**", "docs/*.md"];
+  assert.deepEqual(parseCommandInput(ReplyInputSchema, { ...reply, addScope }).addScope, addScope);
+  assert.deepEqual(parseCommandInput(ReplyInputSchema, { ...reply, scope: [] }).scope, []);
+  fail(
+    ReplyInputSchema,
+    { ...reply, scope: [], addScope },
+    "--scope and --add-scope cannot be used together.",
+  );
+});
+
+test("reply rejects empty, blank, negated, and non-string scope additions", () => {
+  const reply = { taskId: "t", prompt: "next" };
+  for (const addScope of [[], [""], ["src/**", " \t\n"]]) {
+    fail(ReplyInputSchema, { ...reply, addScope }, "add-scope must not be empty.");
+  }
+  fail(
+    ReplyInputSchema,
+    { ...reply, addScope: ["src/**", "  !src/private/**"] },
+    "scope does not support ! negation patterns.",
+  );
+  fail(ReplyInputSchema, { ...reply, addScope: "src/**" });
+  fail(ReplyInputSchema, { ...reply, addScope: [1] });
+});
+
+test("apply accepts optional trailers and env overrides", () => {
+  const trailers = ["   Co-authored-by: Example Person <example@example.org>  ", "Note: a:b"];
+  const env = { _LABEL_2: "a=b", EMPTY: "", PATH_EXTRA: "allowed", GIT: "allowed" };
+  const parsed = parseCommandInput(ApplyInputSchema, { taskId: "t", trailers, env });
+  assert.deepEqual(parsed.trailers, trailers);
+  assert.deepEqual(parsed.env, env);
+  assert.deepEqual(parseCommandInput(ApplyInputSchema, { taskId: "t" }), { taskId: "t" });
+});
+
+test("apply rejects malformed trailers and reserved keys", () => {
+  for (const trailer of [
+    "",
+    " \t ",
+    "Missing colon",
+    ": Value",
+    "Bad Key: Value",
+    "Bad_Key: Value",
+    "Note : Value",
+    "Note:",
+    "Note: \t",
+    "Note: first\nsecond",
+    "Note: first\rsecond",
+    "\nNote: value",
+    "Note: value\n",
+    "\rNote: value",
+    "Note: value\r",
+    "baton-task: t",
+    " BaToN-TaRgEt: codex ",
+  ]) {
+    fail(ApplyInputSchema, { taskId: "t", trailers: ["Note: valid", trailer] });
+  }
+  fail(ApplyInputSchema, { taskId: "t", trailers: "Note: valid" });
+  fail(ApplyInputSchema, { taskId: "t", trailers: [1] });
+});
+
+test("apply rejects malformed env entries without exposing values", () => {
+  const hidden = ["env_value_to_hide"];
+  const value = hidden[0];
+  for (const key of ["", "1NAME", "BAD-NAME", "BAD NAME", "BAD\nNAME", "NAME\r"]) {
+    fail(ApplyInputSchema, { taskId: "t", env: { [key]: value } }, undefined, hidden);
+  }
+  for (const env of [{ VALID: `${value}\0suffix` }, { VALID: { value } }, [value], value]) {
+    fail(ApplyInputSchema, { taskId: "t", env }, undefined, hidden);
+  }
+});
+
+test("apply blocks dangerous env names and prefixes regardless of case", () => {
+  const names = [
+    "Path",
+    "pathext",
+    "home",
+    "userprofile",
+    "shell",
+    "comspec",
+    "ifs",
+    "env",
+    "bash_env",
+    "tmpdir",
+    "temp",
+    "tmp",
+    "editor",
+    "visual",
+    "gIt_config",
+    "ld_preload",
+    "dyld_insert",
+    "node_options",
+    "npm_config",
+    "ssh_command",
+    "gpg_agent",
+    "baton_home",
+  ];
+  for (const name of names) {
+    const value = "blocked_env_value";
+    fail(ApplyInputSchema, { taskId: "t", env: { SAFE: "ok", [name]: value } }, undefined, [value]);
+  }
+});
+
+test("parseEnvEntries splits the first equals sign and keeps the last duplicate", () => {
+  assert.equal(parseEnvEntries(undefined), undefined);
+  assert.equal(parseEnvEntries([]), undefined);
+  assert.deepEqual(parseEnvEntries(["NAME=first", "EMPTY=", "NAME=a=b", "name=other"]), {
+    NAME: "a=b",
+    EMPTY: "",
+    name: "other",
+  });
+  assert.throws(() => parseEnvEntries(["no_equals_sensitive_input"]), {
+    name: "Error",
+    message: "Invalid --env entry; expected KEY=VAL.",
+  });
+});
+
+test("apply validates and preserves an own __proto__ env entry", () => {
+  const entries = parseEnvEntries(["__proto__=literal"]);
+  const parsed = parseCommandInput(ApplyInputSchema, { taskId: "t", env: entries });
+  assert.deepEqual(parsed.env, { ["__proto__"]: "literal" });
+  fail(
+    ApplyInputSchema,
+    { taskId: "t", env: { ["__proto__"]: "hidden_proto_value\0" } },
+    undefined,
+    ["hidden_proto_value"],
+  );
+  fail(
+    ApplyInputSchema,
+    { taskId: "t", env: { ["__proto__"]: { value: "hidden_proto_value" } } },
+    undefined,
+    ["hidden_proto_value"],
   );
 });
 
