@@ -48,9 +48,18 @@ test("reply -h documents file arguments and settings updates", async () => {
     /\[--scope <glob>\]\.\.\. \[--scope-on-violation warn\|fail\] \[--check <cmd>\] \[--model <id>\]/,
   );
   assert.match(stdout, /--scope <glob>.*baseline/);
+  assert.match(stdout.split("\n")[0], /\[--add-scope <glob>\]\.\.\./);
+  assert.match(stdout, /--add-scope <glob>.*Append allowed paths.*repeatable.*keep its baseline/);
   assert.match(stdout, /--check <cmd>.*clear/i);
   assert.match(stdout, /--model <id>.*clear/i);
   assert.match(stdout, /model_unavailable.*pre_work_failed/);
+});
+
+test("apply -h 说明可重复传入的 trailer 和 hook 环境变量", async () => {
+  const { stdout } = await run("apply", "-h");
+  assert.match(stdout.split("\n")[0], /\[--trailer <Key: Value>\]\.\.\. \[--env <KEY=VAL>\]\.\.\./);
+  assert.match(stdout, /--trailer <Key: Value>.*commit trailer.*repeatable/);
+  assert.match(stdout, /--env <KEY=VAL>.*Git commit hooks.*repeatable/);
 });
 
 test("global help: no command, --help, -h and help <command>", async () => {
