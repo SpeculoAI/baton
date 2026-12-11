@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { validateScopeGlob } from "#src/git/scope";
 import { ADAPTER_IDS } from "#src/types";
 
 export const TargetSchema = z.enum(ADAPTER_IDS, {
@@ -99,6 +100,7 @@ export const ReplyInputSchema = z
     author: AuthorSchema.optional(),
     files: FilesSchema,
     scope: z.array(z.string()).optional(),
+    addScope: z.array(z.string()).optional(),
     scopeOnViolation: ScopeOnViolationSchema.optional(),
     check: z.string().optional(),
     model: z.string().optional(),
@@ -106,6 +108,23 @@ export const ReplyInputSchema = z
   })
   .superRefine((value, ctx) => {
     if (!value.prompt.trim()) ctx.addIssue("prompt is missing.");
+    if (value.addScope === undefined) return;
+    if (value.scope !== undefined) {
+      ctx.addIssue("--scope and --add-scope cannot be used together.");
+      return;
+    }
+    if (value.addScope.length === 0 || value.addScope.some((glob) => !glob.trim())) {
+      ctx.addIssue("add-scope must not be empty.");
+      return;
+    }
+    for (const glob of value.addScope) {
+      try {
+        validateScopeGlob(glob);
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        ctx.addIssue(error.message);
+      }
+    }
   });
 
 export const WaitInputSchema = z
@@ -146,18 +165,108 @@ export const DiffInputSchema = z.object({
   stat: z.boolean().optional(),
 });
 
+const RESERVED_TRAILER_KEYS = new Set(["baton-task", "baton-target"]);
+const BLOCKED_ENV_NAMES = new Set([
+  "PATH",
+  "PATHEXT",
+  "HOME",
+  "XDG_CONFIG_HOME",
+  "USERPROFILE",
+  "SHELL",
+  "COMSPEC",
+  "IFS",
+  "ENV",
+  "BASH_ENV",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "EDITOR",
+  "VISUAL",
+]);
+const BLOCKED_ENV_PREFIXES = ["GIT_", "LD_", "DYLD_", "NODE_", "NPM_", "SSH_", "GPG_", "BATON_"];
+
+const EnvRecordSchema = z.record(z.string(), z.string());
+const ApplyEnvSchema = z.unknown().transform((input, ctx) => {
+  const parsed = EnvRecordSchema.safeParse(input);
+  if (!parsed.success) {
+    ctx.addIssue("Invalid --env entries; expected a record of strings.");
+    return z.NEVER;
+  }
+  // Zod 会丢弃 __proto__，这里按普通环境变量保留自有属性。
+  if (
+    typeof input === "object" &&
+    input !== null &&
+    "__proto__" in input &&
+    Object.prototype.propertyIsEnumerable.call(input, "__proto__")
+  ) {
+    if (typeof input.__proto__ === "string") {
+      return { ...parsed.data, ["__proto__"]: input.__proto__ };
+    }
+    ctx.addIssue("Invalid --env value for __proto__; expected a string.");
+    return z.NEVER;
+  }
+  return parsed.data;
+});
+
+function refineTrailer(trailer: string, ctx: IssueCtx): void {
+  const trimmed = trailer.trim();
+  const separator = trimmed.indexOf(":");
+  const key = trimmed.slice(0, separator);
+  if (
+    separator < 0 ||
+    /[\r\n\0]/.test(trailer) ||
+    !/^[A-Za-z0-9-]+$/.test(key) ||
+    !trimmed.slice(separator + 1).trim()
+  ) {
+    ctx.addIssue("Invalid --trailer entry; expected a single-line Key: Value.");
+  } else if (RESERVED_TRAILER_KEYS.has(key.toLowerCase())) {
+    ctx.addIssue(`--trailer cannot use reserved key ${key}.`);
+  }
+}
+
+function refineEnvEntry(name: string, value: string, ctx: IssueCtx): void {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    ctx.addIssue("Invalid --env variable name; expected [A-Za-z_][A-Za-z0-9_]*.");
+    return;
+  }
+  const upperName = name.toUpperCase();
+  if (
+    BLOCKED_ENV_NAMES.has(upperName) ||
+    BLOCKED_ENV_PREFIXES.some((prefix) => upperName.startsWith(prefix))
+  ) {
+    ctx.addIssue(`--env cannot override ${name}.`);
+  } else if (value.includes("\0")) {
+    ctx.addIssue(`--env value for ${name} must not contain NUL.`);
+  }
+}
+
 export const ApplyInputSchema = z
   .object({
     taskId: z.string().min(1, "apply requires one task_id."),
     remove: z.boolean().optional(),
     message: z.string().optional(),
     messageFile: z.string().optional(),
+    trailers: z.array(z.string()).optional(),
+    env: ApplyEnvSchema.optional(),
   })
   .superRefine((value, ctx) => {
     if (value.message !== undefined && value.messageFile !== undefined) {
       ctx.addIssue("--message and --message-file cannot be used together.");
     }
+    for (const trailer of value.trailers ?? []) refineTrailer(trailer, ctx);
+    for (const [name, entry] of Object.entries(value.env ?? {})) refineEnvEntry(name, entry, ctx);
   });
+
+export function parseEnvEntries(entries: string[] | undefined): Record<string, string> | undefined {
+  if (!entries?.length) return undefined;
+  return Object.fromEntries(
+    entries.map((entry) => {
+      const separator = entry.indexOf("=");
+      if (separator < 0) throw new Error("Invalid --env entry; expected KEY=VAL.");
+      return [entry.slice(0, separator), entry.slice(separator + 1)];
+    }),
+  );
+}
 
 export const LsInputSchema = z.object({
   all: z.boolean().optional(),
@@ -249,5 +358,6 @@ export const TailInputSchema = z.object({
 export function parseCommandInput<T extends z.ZodType>(schema: T, raw: unknown): z.output<T> {
   const parsed = schema.safeParse(raw);
   if (parsed.success) return parsed.data;
-  throw new Error(parsed.error.issues[0]?.message ?? "Invalid input.");
+  const message = parsed.error.issues[0]?.message ?? "Invalid input.";
+  throw new Error(message.replace(/[\r\n]+/g, " "));
 }

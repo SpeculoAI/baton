@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import type { TaskMeta } from "#src/types";
-import { cli, exec, sandbox } from "#test/helpers";
+import { cli, exec, fakeBin, sandbox } from "#test/helpers";
 
 type Sandbox = ReturnType<typeof sandbox>;
 
@@ -16,6 +16,9 @@ function initRepo(s: Sandbox) {
   git(s.cwd, "init", "-q");
   git(s.cwd, "config", "user.email", "t@example.com");
   git(s.cwd, "config", "user.name", "t");
+  const hooks = path.join(s.home, "empty-hooks");
+  fs.mkdirSync(hooks);
+  git(s.cwd, "config", "core.hooksPath", hooks);
 }
 
 function repo(s: Sandbox) {
@@ -185,6 +188,143 @@ for (const flag of ["--message", "--message-file"]) {
     );
   });
 }
+
+test("apply 将重复传入的 trailer 和 commit-msg hook 写入的 trailer 合成一个区块", async (t) => {
+  const s = sandbox(t);
+  repo(s);
+  const done = await isolatedTask(s);
+  fs.writeFileSync(path.join(done.worktree!.path, "new.txt"), "new\n");
+  const head = git(s.cwd, "rev-parse", "HEAD");
+  s.env.TESTS_REMOVAL_APPROVED = "0";
+  fakeBin(
+    path.join(s.cwd, ".githooks"),
+    "commit-msg",
+    String.raw`
+    import { appendFileSync } from "node:fs";
+    if (process.env.TESTS_REMOVAL_APPROVED !== "1") process.exit(1);
+    appendFileSync(process.argv[2], "Hook-Checked: yes\n");
+  `,
+  );
+  git(s.cwd, "config", "core.hooksPath", ".githooks");
+
+  const applied = await s.run<Applied>(
+    "apply",
+    done.task_id,
+    "--trailer",
+    "Tests-Removal-Approved: yes",
+    "--trailer",
+    "Reviewed-by: Host",
+    "--env",
+    "TESTS_REMOVAL_APPROVED=1",
+  );
+  assert.equal(applied.status, "applied");
+  assert.equal(git(s.cwd, "rev-parse", "HEAD^"), head);
+  assert.equal(
+    git(s.cwd, "log", "-1", "--format=%(trailers)").trimEnd(),
+    [
+      "Tests-Removal-Approved: yes",
+      "Reviewed-by: Host",
+      `Baton-Task: ${done.task_id}`,
+      "Baton-Target: codex",
+      "Hook-Checked: yes",
+    ].join("\n"),
+  );
+});
+
+test("apply 将 --message 末尾已有的 trailer 与 --trailer 合并", async (t) => {
+  const s = sandbox(t);
+  repo(s);
+  const done = await isolatedTask(s);
+  fs.writeFileSync(path.join(done.worktree!.path, "new.txt"), "new\n");
+  const signedOff = "Signed-off-by: Alice <a@example.com>";
+
+  const applied = await s.run<Applied>(
+    "apply",
+    done.task_id,
+    "--message",
+    `Subject\n\n${signedOff}`,
+    "--trailer",
+    "Reviewed-by: Host",
+  );
+  assert.equal(applied.status, "applied");
+  const trailers = [
+    signedOff,
+    "Reviewed-by: Host",
+    `Baton-Task: ${done.task_id}`,
+    "Baton-Target: codex",
+  ].join("\n");
+  assert.equal(git(s.cwd, "log", "-1", "--format=%B").trimEnd(), `Subject\n\n${trailers}`);
+  assert.equal(git(s.cwd, "log", "-1", "--format=%(trailers)").trimEnd(), trailers);
+});
+
+for (const hook of ["pre-commit", "commit-msg"]) {
+  test(`apply --remove 在 ${hook} 拒绝时回滚并保留任务工作树和分支`, async (t) => {
+    const s = sandbox(t);
+    repo(s);
+    const done = await isolatedTask(s);
+    const { path: wt, branch } = done.worktree!;
+    workerChanges(wt);
+    fs.appendFileSync(path.join(s.cwd, "lines.txt"), "local edit\n");
+    const scratch = path.join(s.cwd, "scratch.txt");
+    fs.writeFileSync(scratch, "local file\n");
+    fakeBin(
+      path.join(s.cwd, ".githooks"),
+      hook,
+      `
+        if (!process.env.HOOK_POLICY_TOKEN) process.exit(2);
+        console.error("policy refused: token=" + process.env.HOOK_POLICY_TOKEN);
+        process.exit(1);
+      `,
+    );
+    git(s.cwd, "config", "core.hooksPath", ".githooks");
+    const source = sourceState(s.cwd);
+    const worktree = worktreeState(wt);
+
+    const error = await refused(
+      s,
+      "apply",
+      done.task_id,
+      "--remove",
+      "--env",
+      "HOOK_POLICY_TOKEN=fixture-value",
+    );
+    assert.match(error, /git commit failed; .* is unchanged/);
+    assert.match(error, /policy refused: token=\[REDACTED\]/);
+    assert.doesNotMatch(error, /fixture-value/);
+    assert.deepEqual(sourceState(s.cwd), source);
+    assert.equal(fs.readFileSync(scratch, "utf8"), "local file\n");
+    assert.deepEqual(worktreeState(wt), worktree);
+    assert.equal(git(s.cwd, "rev-parse", `refs/heads/${branch}`), worktree.head);
+  });
+}
+
+test("apply --env 拒绝缺少等号和受限变量，保留源仓库与工作树", async (t) => {
+  const s = sandbox(t);
+  repo(s);
+  const done = await isolatedTask(s);
+  const { path: wt, branch } = done.worktree!;
+  workerChanges(wt);
+  const source = sourceState(s.cwd);
+  const worktree = worktreeState(wt);
+
+  for (const [entry, expected] of [
+    ["fixture-value", /expected KEY=VAL/],
+    ["GIT_DIR=fixture-value", /cannot override GIT_DIR/],
+    ["PATH=fixture-value", /cannot override PATH/],
+  ] as const) {
+    await assert.rejects(
+      text(s, "apply", done.task_id, "--remove", "--env", entry),
+      (error: { stdout: string; stderr: string }) => {
+        assert.doesNotMatch(error.stdout + error.stderr, /fixture-value/);
+        assert.match(JSON.parse(error.stdout).summary, expected);
+        return true;
+      },
+    );
+    assert.deepEqual(sourceState(s.cwd), source);
+    assert.deepEqual(worktreeState(wt), worktree);
+    assert.equal(git(s.cwd, "rev-parse", `refs/heads/${branch}`), worktree.head);
+  }
+});
 
 for (const hadSuccess of [true, false]) {
   test(`apply after quota failure uses ${hadSuccess ? "the last successful summary" : "the original prompt"}`, async (t) => {

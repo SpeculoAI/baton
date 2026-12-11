@@ -355,11 +355,11 @@ baton status <id>
 baton wait <id>... [--for <秒> | --until-done]  # 默认 --for 50；--until-done 阻塞到任一任务离开 running
 baton result <id> [--turn <n>]        # 纯文本：已结束轮次（默认最新）agent 的完整最终回答，不含过程记录
 baton diff <id> [--stat]              # 纯文本：--isolate 任务的净改动（patch 或 diffstat）
-baton apply <id> [--remove] [--message <msg> | --message-file <path>]           # 把 --isolate 任务的改动做成源仓库当前分支上的一个本地 commit；不 push
+baton apply <id> [--remove] [--message <msg> | --message-file <path>] [--trailer <Key: Value>]... [--env <KEY=VAL>]...           # 把 --isolate 任务的改动做成源仓库当前分支上的一个本地 commit；不 push
 baton tail <id> [-f] [--raw]          # 人读格式的事件；-f 跟到任务停下；--raw 输出 events.jsonl 原行
 baton stats [--target <agent>] [--since <date|Nd>] [--all]  # 按执行者汇总首轮指标和任务结果
 baton reply <id> [--prompt <text> | stdin] [--as host|human] [--file <path>[:N[-M]]]...
-            [--scope <glob>]... [--scope-on-violation warn|fail] [--check "<cmd>"]
+            [[--scope <glob>]... | [--add-scope <glob>]...] [--scope-on-violation warn|fail] [--check "<cmd>"]
 baton cancel <id>
 baton ls [--all]                      # 默认只列当前目录的任务，按更新时间倒序
 baton prune --older <天数>            # 删除早于 N 天的非 running 任务目录（不级联删 worktree）
@@ -378,13 +378,17 @@ baton mcp                             # 启动 MCP 服务（stdio）
   - **显式选择。** 用 `BATON_WORKTREE_PROVIDER=wt|worktrunk|git` 覆盖自动选择。显式指定 `wt` 或 `worktrunk` 但 PATH 上找不到 `wt` 时，启动会报错，不会回退。
   - **规则生成。** 新 worktree 有 `.rulesync/` 且能找到 `rulesync` 时，Baton 会运行 `rulesync generate`。用 `--rules off` 跳过自动生成。
   - **手动管理。** `baton worktree` 已移除。任务隔离请用 `--isolate`，手动管理 worktree 请用 `wt` 或 `git worktree`。
-- **`baton diff <id> [--stat]` / `baton apply <id> [--remove] [--message <msg> | --message-file <path>]`（仅 `--isolate` 任务）：** *净改动*指 worktree 自 `base_sha` 以来的全部改动——worker 的提交、未提交的修改和新文件——排除 `.gitignore` 忽略的文件。计算在临时 index 中进行，不碰 worktree 自己的 index、分支和文件。没有 `base_sha` 的旧任务用 `git merge-base <branch> HEAD` 推算。
+- **`baton diff <id> [--stat]` / `baton apply <id> [--remove] [--message <msg> | --message-file <path>] [--trailer <Key: Value>]... [--env <KEY=VAL>]...`（仅 `--isolate` 任务）：** *净改动*指 worktree 自 `base_sha` 以来的全部改动——worker 的提交、未提交的修改和新文件——排除 `.gitignore` 忽略的文件。计算在临时 index 中进行，不碰 worktree 自己的 index、分支和文件。没有 `base_sha` 的旧任务用 `git merge-base <branch> HEAD` 推算。
   - `diff` 以纯文本输出净改动（`--stat` 输出 diffstat）；没有改动时输出为空；任务运行中也可查看。
   - `apply` 把净改动做成**一个 commit**（使用你的 git 身份），再 `git cherry-pick` 到源仓库的**当前分支**。这是三方合并：分支往前走了也能收回，只有同一处被改才冲突。只在本地 commit，不 push，不开 PR。撤回用 `git revert <commit>`（未 push 时也可 `git reset --soft HEAD~1`）。返回 `{ task_id, status: "applied", repo, commit, files, removed }`；净改动为空时返回 `status: "nothing_to_apply"`。
   - 以下情况 `apply` 拒绝且不改动任何东西：任务仍在运行；源仓库处于 merge / rebase / cherry-pick / revert 中；暂存区有内容；源仓库里有未提交或未跟踪的文件与任务改动的路径重叠（报错中列出）；cherry-pick 冲突（已 abort，列出冲突文件）。不重叠的未提交或未跟踪文件不受影响，也不会进入 commit。
-  - 用 `--message <msg>` 或 `--message-file <path>` 提供完整提交信息。两者互斥。MCP 的 `task_apply` 支持 `message`。默认标题为 `baton(<target>): <subject>`。依次取最后一个成功轮次的摘要首行、任务原始 prompt 首行、`apply task <id8>`。默认的 `subject` 会脱敏并截断至 72 字符。Baton 在一个空行后追加 `Baton-Task: <id>` 和 `Baton-Target: <target>`。
+  - 用 `--message <msg>` 或 `--message-file <path>` 提供完整提交信息。两者互斥。MCP 的 `task_apply` 支持 `message`。默认标题为 `baton(<target>): <subject>`。依次取最后一个成功轮次的摘要首行、任务原始 prompt 首行、`apply task <id8>`。默认的 `subject` 会脱敏并截断至 72 字符。
+  - 可重复传入 `--trailer <Key: Value>`。Baton 用 `git interpret-trailers` 将这些 trailer、`--message` 或 `--message-file` 所提供提交信息末尾已有的 trailer，以及 Baton 自己的 trailer 合并成一个区块。`Baton-Task` 和 `Baton-Target` 为保留键。
+  - 可重复传入 `--env <KEY=VAL>`。Baton 仅在执行 `git commit` 时传入这些变量，供提交 hook 使用。Baton 拒绝危险的系统和 Git 环境变量，错误信息不会回显变量值。
+  - 提交时会运行源仓库配置的 Git hooks，例如 `pre-commit` 和 `commit-msg`。若 hook 拒绝提交，Baton 只回滚本次应用的任务改动，保留无关的未提交改动和未跟踪文件，以及隔离任务的 worktree 和分支。
   - `--remove` 只在 apply 成功或 `nothing_to_apply` 之后删除 worktree 和分支；被拒绝时不删除。删除失败不影响已完成的 apply，返回 `removed: false` 和 `warning`。
 - **`--scope`（可选）：** 可重复，glob 相对任务 `cwd`，按 [picomatch](https://github.com/micromatch/picomatch) 且 `dot: true` 匹配，`dir/**` 也覆盖 `dir/.env.example` 这类点文件；不带通配符的目录路径匹配其下全部文件。每轮结束后对照**自范围基线以来的净变更**（自 baseline HEAD 起的提交 ∪ 工作区 digest 差分）。`--scope-on-violation warn`（默认）保留原终态并写 `scope_violations` + `warning`；`fail` 会把干净的 `success` 升为 `scope_violation`。这是**防失误**，不是沙箱：忽略文件、仓外写入、共享 cwd 并发改动是已知盲区——建议与 `--isolate` 叠用。带 `--scope` 时 cwd 必须是 git 仓库。**兼容性：** 新增终态 `scope_violation` 及可选 `scope_*` 字段。
+- **`baton reply <id> --add-scope <glob>`** 可重复传入，将 glob 追加到任务已有的范围。该选项要求任务已有范围，并与 `--scope` 互斥。Baton 保留原有 `scope_baseline`，更新本轮 prompt 的范围前缀，并在轮次记录的 `scope_added` 字段中保存新增 glob。
 - **`--rules check|pointer|off`（默认 `check`）：** 从任务 `cwd` 向上扫到 git 根，发现项目规则文件，写入 `meta.rules`（`found`、`unseen`、`pointer_injected`）。`check` 不改执行者 prompt；`pointer` 在首轮 prompt 前插入英文“请先读这些文件”提示（仅针对目标原生不会加载的条目；`reply` 不再注入）；`off` 完全关闭。仓库有 `.rulesync/` 时还会写 `rules.rulesync`：读取 `rulesync.jsonc`（及 `rulesync.local.jsonc`），报告目标是否在配置内以及 `mcp`/`hooks` 加载关卡，再由 supervisor 运行整个项目的 `rulesync generate --check`（不传 `--targets`/`--features`），结果为 `in_sync` / `stale` / `error` / `skipped`。任何失败都不阻断任务。Baton 不会用 `npx` 安装 rulesync，也不会在用户主工作目录里写入 rulesync 生成物。
 - **`--check "<cmd>"`（可选）：** 验收命令，由 Baton 在每一轮以 `success` 结束后亲自运行（排在 readonly / scope 检查之后），host 不必再跑一遍。通过平台默认 shell（POSIX 上为 `/bin/sh`，Windows 上为 `cmd.exe`）在任务 `cwd` 运行（`--isolate` 时为 worktree），环境与执行者相同；多条命令用 `&&` 连接。`reply` 默认沿用。结果写在 turn 和 meta（最近一轮）的 `check`：`command`、`status`（`passed` / `failed` / `timed_out`）、`exit_code`、`duration_ms`、`output_tail`（最后 4000 字符，已脱敏）；完整输出在 `raw/<n>.check.log`。`passed` 保持 `success`；`failed` 或 `timed_out` 时本轮终态为 `check_failed`，摘要为 `check_failed: exit <code>`（超时为 `check_failed: timed out`），后接输出尾部；可以 `reply`，下一轮结束后再跑一次。连续 `--idle-timeout` 秒无输出即停止 check；`--max-duration` 只管执行者。check 期间 `cancel` 得到 `cancelled`。本轮不是 `success` 时不运行。check 结束前任务保持 `running`。隔离任务的依赖须在验收命令运行前准备好。**客户端注意：** 新增终态 `check_failed` 和可选 meta 字段 `check`。
 
@@ -533,8 +537,8 @@ MCP 是同一套逻辑的薄壳，进程里不存任何任务状态，重启 MCP
 | `task_wait` | `wait`（参数 `task_ids`、`wait_seconds`，默认 50，上限 55；等待期间每 15 秒发一次进度通知） |
 | `task_result` | `result`（参数 `task_id`、`turn`；返回含 `final_message` 的 JSON） |
 | `task_diff` | `diff`（参数 `task_id`、`stat`；返回 `{ task_id, diff }`） |
-| `task_apply` | `apply`（参数 `task_id`、`remove`、`message`） |
-| `task_reply` | `reply`（参数 `task_id`、`prompt`、`as`、`files`、`scope`、`scope_on_violation`、`check`、`model`、`reasoning_effort`） |
+| `task_apply` | `apply`（参数 `task_id`、`remove`、`message`、`trailers`、`env`） |
+| `task_reply` | `reply`（参数 `task_id`、`prompt`、`as`、`files`、`scope`、`add_scope`、`scope_on_violation`、`check`、`model`、`reasoning_effort`） |
 | `task_cancel` | `cancel` |
 | `task_list` | `ls`（参数 `all`、`cwd`） |
 

@@ -9,6 +9,7 @@ import {
   InstallInputSchema,
   LsInputSchema,
   parseCommandInput,
+  parseEnvEntries,
   PruneInputSchema,
   ReplyInputSchema,
   ReportInputSchema,
@@ -148,6 +149,7 @@ async function main(): Promise<void> {
       author: values.as ?? "host",
       files: values.file,
       scope: values.scope,
+      addScope: values["add-scope"],
       scopeOnViolation: values["scope-on-violation"],
       check: values.check,
       model: values.model,
@@ -155,6 +157,7 @@ async function main(): Promise<void> {
     });
     result = await reply(parsed.taskId, parsed.prompt, parsed.author ?? "host", parsed.files, {
       scope: parsed.scope,
+      addScope: parsed.addScope,
       scopeOnViolation: parsed.scopeOnViolation,
       check: parsed.check,
       model: parsed.model,
@@ -260,12 +263,19 @@ async function main(): Promise<void> {
       remove: values.remove,
       message: values.message,
       messageFile: values["message-file"],
+      trailers: values.trailer,
+      env: parseEnvEntries(values.env),
     });
     const message =
       parsed.messageFile === undefined
         ? parsed.message
         : fs.readFileSync(parsed.messageFile, "utf8");
-    result = apply(parsed.taskId, { remove: parsed.remove, message });
+    result = apply(parsed.taskId, {
+      remove: parsed.remove,
+      message,
+      trailers: parsed.trailers,
+      env: parsed.env,
+    });
   } else if (command === "cancel") {
     const parsed = parseCommandInput(CancelInputSchema, {
       taskId: args.length === 1 ? args[0] : "",

@@ -254,6 +254,7 @@ export type Turn = {
   prompt: string;
   files?: string[];
   status: TaskStatus;
+  scope_added?: string[];
   summary?: string;
   retryable?: boolean;
   git_changes?: GitChanges;

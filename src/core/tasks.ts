@@ -15,6 +15,7 @@ import {
   type CapabilitySummary,
 } from "#src/adapters/index";
 import {
+  ApplyInputSchema,
   parseCommandInput,
   ReplyInputSchema,
   StartInputSchema,
@@ -31,7 +32,13 @@ import {
 import { normalizeScopeInput, scopePromptPrefix } from "#src/git/scope";
 import { loadExcerpts, renderExcerpts } from "#src/git/snippets";
 import { removeTaskWorktree, resolveWorktreeProvider } from "#src/git/worktree";
-import { applyTree, diffTrees, forkPoint, netTree } from "#src/git/worktree-patch";
+import {
+  applyTree,
+  diffTrees,
+  forkPoint,
+  formatCommitMessage,
+  netTree,
+} from "#src/git/worktree-patch";
 import {
   buildRulesyncReport,
   discoverRules,
@@ -592,8 +599,20 @@ function defaultApplyMessage(meta: TaskMeta): string {
 /** One squash commit of the task's net change, cherry-picked onto the source repo's current branch. Never pushes. */
 export function apply(
   id: string,
-  options: { remove?: boolean; message?: string } = {},
+  options: {
+    remove?: boolean;
+    message?: string;
+    trailers?: string[];
+    env?: Record<string, string>;
+  } = {},
 ): ApplyResult {
+  const parsed = parseCommandInput(ApplyInputSchema, {
+    taskId: id,
+    remove: options.remove,
+    message: options.message,
+    trailers: options.trailers,
+    env: options.env,
+  });
   const running = new Error("Task is running; wait for it to finish.");
   if (status(id).status === "running") throw running;
   const release = lockTask(id);
@@ -601,13 +620,17 @@ export function apply(
   try {
     const meta = readMeta(id)!;
     if (meta.status === "running") throw running;
-    if (options.message !== undefined && !options.message.trim())
+    if (parsed.message !== undefined && !parsed.message.trim())
       throw new Error("Commit message is empty.");
     const { worktree, base, tree } = netChange(meta);
     const repo = resolveRepoRoot(worktree.source_cwd);
-    const body = options.message?.replace(/(?:\r?\n[ \t]*)+$/, "") ?? defaultApplyMessage(meta);
-    const message = `${body}\n\nBaton-Task: ${id}\nBaton-Target: ${meta.target}\n`;
-    const applied = applyTree(repo, base, tree, message);
+    const body = parsed.message ?? defaultApplyMessage(meta);
+    const message = formatCommitMessage(repo, body, [
+      ...(parsed.trailers ?? []),
+      `Baton-Task: ${id}`,
+      `Baton-Target: ${meta.target}`,
+    ]);
+    const applied = applyTree(repo, base, tree, message, { env: parsed.env });
     const result: ApplyResult = applied
       ? {
           task_id: id,
@@ -618,7 +641,7 @@ export function apply(
           removed: false,
         }
       : { task_id: id, status: "nothing_to_apply", repo, removed: false };
-    if (options.remove) {
+    if (parsed.remove) {
       const problem = removeTaskWorktree({
         repo,
         path: worktree.path,
@@ -667,6 +690,7 @@ export async function reply(
   files?: string[],
   options?: {
     scope?: string[];
+    addScope?: string[];
     scopeOnViolation?: ScopeOnViolation;
     check?: string;
     model?: string;
@@ -676,15 +700,17 @@ export async function reply(
   taskDir(id);
   if (process.env.BATON_DELEGATION === "1")
     throw new Error("BATON_DELEGATION=1; refusing to delegate again.");
-  parseCommandInput(ReplyInputSchema, {
+  const { addScope } = parseCommandInput(ReplyInputSchema, {
     taskId: id,
     prompt,
     author,
     files,
     scope: options?.scope,
+    addScope: options?.addScope,
     scopeOnViolation: options?.scopeOnViolation,
     check: options?.check,
     model: options?.model,
+    effort: options?.effort,
   });
   const current = status(id);
   const busy = { task_id: id, status: "busy" as const, summary: "This task is running." };
@@ -765,6 +791,7 @@ export async function reply(
     const scope =
       requestedScope && normalizeScopeInput(requestedScope, options?.scopeOnViolation).scope;
     const snap = scope || meta.mode === "readonly" ? gitSnapshot(meta.cwd) : undefined;
+    let added: string[] | undefined;
     if (scope) {
       if (!snap?.head)
         throw new Error("With --scope, cwd must be a git repository (HEAD baseline required).");
@@ -772,9 +799,17 @@ export async function reply(
       next.scope_on_violation = options?.scopeOnViolation ?? meta.scope_on_violation ?? "warn";
       next.scope_baseline = snapshotToBaseline(snap);
       prepared.prompt = `${scopePromptPrefix(scope)}${prepared.prompt}`;
+    } else if (addScope !== undefined) {
+      if (!meta.scope?.length || !meta.scope_baseline)
+        throw new Error("Cannot use --add-scope without an existing scope; use --scope instead.");
+      const additions = new Set(addScope.map((glob) => glob.trim()));
+      for (const glob of meta.scope) additions.delete(glob);
+      added = [...additions];
+      next.scope = [...meta.scope, ...added];
+      if (options?.scopeOnViolation !== undefined)
+        next.scope_on_violation = options.scopeOnViolation;
+      prepared.prompt = `${scopePromptPrefix(next.scope)}${prepared.prompt}`;
     } else if (options?.scopeOnViolation !== undefined) {
-      if (options.scopeOnViolation !== "warn" && options.scopeOnViolation !== "fail")
-        throw new Error("scope-on-violation must be warn or fail.");
       if (!meta.scope?.length)
         throw new Error("--scope-on-violation cannot be used without --scope.");
       next.scope_on_violation = options.scopeOnViolation;
@@ -795,6 +830,7 @@ export async function reply(
       status: "running",
       files: prepared.files?.length ? prepared.files : undefined,
       excerpts: prepared.excerpts,
+      scope_added: added?.length ? added : undefined,
     });
     writeMeta(next);
   } finally {

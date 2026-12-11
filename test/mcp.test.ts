@@ -11,16 +11,19 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { adapters } from "#src/adapters/index";
 import { createServer } from "#src/mcp";
 import type { TaskMeta } from "#src/types";
+import { cli, fakeBin, sandbox } from "#test/helpers";
 
-import { sandbox, cli } from "./helpers.ts";
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8" });
 
 function gitInit(cwd: string) {
-  execFileSync("git", ["init"], { cwd });
-  execFileSync("git", ["config", "user.email", "t@example.com"], { cwd });
-  execFileSync("git", ["config", "user.name", "t"], { cwd });
+  git(cwd, "init", "-q");
+  git(cwd, "config", "user.email", "t@example.com");
+  git(cwd, "config", "user.name", "t");
+  git(cwd, "config", "core.hooksPath", ".githooks");
   fs.writeFileSync(path.join(cwd, "keep.txt"), "keep\n");
-  execFileSync("git", ["add", "keep.txt"], { cwd });
-  execFileSync("git", ["commit", "-m", "init"], { cwd });
+  git(cwd, "add", "keep.txt");
+  git(cwd, "commit", "-qm", "init");
 }
 
 async function connect(env: NodeJS.ProcessEnv): Promise<Client> {
@@ -268,6 +271,7 @@ test("MCP task_reply updates scope, policy, and check", async (t) => {
   const schema = tools.find(({ name }) => name === "task_reply")?.inputSchema;
   for (const [key, type] of [
     ["scope", "array"],
+    ["add_scope", "array"],
     ["scope_on_violation", "string"],
     ["check", "string"],
     ["model", "string"],
@@ -305,14 +309,63 @@ test("MCP task_reply updates scope, policy, and check", async (t) => {
   assert.equal(done.effective_model_source, "arg");
 });
 
+test("MCP task_reply 追加范围时保留原基线，且拒绝同时替换范围", async (t) => {
+  const s = sandbox(t);
+  gitInit(s.cwd);
+  const client = await connect(s.env);
+  t.after(() => client.close());
+  const { task_id } = await call(client, "delegate_task", {
+    target_agent: "codex",
+    cwd: s.cwd,
+    prompt: "hi",
+    scope: ["keep.txt"],
+  });
+  const first = await s.until(task_id);
+  assert.equal(first.status, "success");
+  assert.ok(first.scope_baseline?.head);
+  git(s.cwd, "commit", "--allow-empty", "-qm", "move HEAD");
+
+  const rejected = await call(client, "task_reply", {
+    task_id,
+    prompt: "conflicting scope",
+    scope: ["replace.txt"],
+    add_scope: ["extra/**"],
+  });
+  assert.equal(rejected.status, "failed");
+  assert.match(rejected.summary, /--scope and --add-scope cannot be used together/);
+  assert.equal(s.meta(task_id).turn, first.turn);
+
+  const expanded = await call(client, "task_reply", {
+    task_id,
+    prompt: "expand scope",
+    add_scope: ["extra/**"],
+  });
+  assert.deepEqual(expanded.scope, ["keep.txt", "extra/**"]);
+  const done = await s.until(task_id);
+  assert.equal(done.status, "success");
+  assert.deepEqual(done.scope, ["keep.txt", "extra/**"]);
+  assert.deepEqual(done.scope_baseline, first.scope_baseline);
+  assert.deepEqual(s.turn(task_id, 2).scope_added, ["extra/**"]);
+});
+
 test("MCP task_diff / task_apply match the CLI for an --isolate task", async (t) => {
   const s = sandbox(t);
   gitInit(s.cwd);
-  fs.writeFileSync(path.join(s.cwd, ".gitignore"), ".worktrees/\n");
-  execFileSync("git", ["add", ".gitignore"], { cwd: s.cwd });
-  execFileSync("git", ["commit", "-m", "ignore"], { cwd: s.cwd });
+  fs.writeFileSync(path.join(s.cwd, ".gitignore"), ".worktrees/\n.githooks/\n");
+  git(s.cwd, "add", ".gitignore");
+  git(s.cwd, "commit", "-qm", "ignore");
+  s.env.MCP_TEST_REVIEW = "pending";
   const client = await connect(s.env);
   t.after(() => client.close());
+  const { tools } = await client.listTools();
+  const schema = tools.find(({ name }) => name === "task_apply")?.inputSchema;
+  for (const [key, type] of [
+    ["trailers", "array"],
+    ["env", "object"],
+  ]) {
+    assert.equal((schema?.properties?.[key] as { type?: string } | undefined)?.type, type);
+    assert.ok(!schema?.required?.includes(key));
+  }
   const started = await call(client, "delegate_task", {
     target_agent: "codex",
     prompt: "hi",
@@ -332,20 +385,55 @@ test("MCP task_diff / task_apply match the CLI for an --isolate task", async (t)
     encoding: "utf8",
   });
   assert.equal(patch.diff, viaCli);
+
+  fakeBin(
+    path.join(s.cwd, ".githooks"),
+    "commit-msg",
+    String.raw`
+    import { appendFileSync } from "node:fs";
+    if (process.env.MCP_TEST_REVIEW !== "approved") process.exit(1);
+    appendFileSync(process.argv[2], "Hook-Checked: yes\n");
+  `,
+  );
+  const head = git(s.cwd, "rev-parse", "HEAD");
+  const status = git(s.cwd, "status", "--porcelain");
+  const worktrees = git(s.cwd, "worktree", "list", "--porcelain");
+  const blockedValue = "private-mcp-fixture-value";
+  for (const key of ["GIT_DIR", "PATH"]) {
+    const rejected = await call(client, "task_apply", {
+      task_id: started.task_id,
+      remove: true,
+      env: { [key]: blockedValue },
+    });
+    assert.equal(rejected.status, "failed");
+    assert.ok(rejected.summary.includes(`--env cannot override ${key}`));
+    assert.equal(JSON.stringify(rejected).includes(blockedValue), false);
+    assert.equal(git(s.cwd, "rev-parse", "HEAD"), head);
+    assert.equal(git(s.cwd, "status", "--porcelain"), status);
+    assert.equal(git(s.cwd, "worktree", "list", "--porcelain"), worktrees);
+  }
+
   const message = "fix: apply MCP changes\n\nKeep the supplied body.";
+  const trailers = ["Reviewed-by: Host", "Tested-by: CI"];
   const applied = await call(client, "task_apply", {
     task_id: started.task_id,
     remove: true,
     message,
+    trailers,
+    env: { MCP_TEST_REVIEW: "approved" },
   });
-  assert.equal(applied.status, "applied");
+  assert.equal(applied.status, "applied", applied.summary);
   assert.deepEqual(applied.files, ["keep.txt"]);
   assert.equal(applied.removed, true);
   assert.equal(fs.readFileSync(path.join(s.cwd, "keep.txt"), "utf8"), "keep\nworker\n");
-  assert.equal(
-    execFileSync("git", ["log", "-1", "--format=%B"], { cwd: s.cwd, encoding: "utf8" }).trimEnd(),
-    `${message}\n\nBaton-Task: ${started.task_id}\nBaton-Target: codex`,
-  );
+  const trailerBlock = [
+    ...trailers,
+    `Baton-Task: ${started.task_id}`,
+    "Baton-Target: codex",
+    "Hook-Checked: yes",
+  ].join("\n");
+  assert.equal(git(s.cwd, "log", "-1", "--format=%B").trimEnd(), `${message}\n\n${trailerBlock}`);
+  assert.equal(git(s.cwd, "log", "-1", "--format=%(trailers)").trimEnd(), trailerBlock);
   const again = await call(client, "task_apply", { task_id: started.task_id });
   assert.equal(again.status, "failed");
   assert.match(again.summary, /no longer exists/);

@@ -247,14 +247,32 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
     "task_apply",
     {
       description:
-        "Bring an --isolate task's net change onto the source repo's current branch as one local commit (three-way cherry-pick; never pushes). Refuses, changing nothing, on staged changes, overlapping dirty or untracked files, an operation in progress, or a conflict. remove=true then deletes the worktree and branch. Only with the user's consent.",
+        "Bring an --isolate task's net change onto the source repo's current branch as one local commit (three-way cherry-pick; never pushes). The repository's Git hooks run on commit. Refusals leave the source repo unchanged, including on hook rejection, staged changes, overlapping dirty or untracked files, an operation in progress, or a conflict. remove=true deletes the worktree and branch after a successful apply. Only with the user's consent.",
       inputSchema: {
         task_id: z.string(),
         remove: z.boolean().optional(),
         message: z.string().optional().describe("Full commit message. Baton appends its trailers."),
+        trailers: z
+          .array(z.string())
+          .optional()
+          .describe("Commit trailers ('Key: Value', repeatable), merged with Baton's trailers."),
+        env: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe(
+            "Explicit env vars forwarded only to git commit hooks (dangerous system/git variables are rejected).",
+          ),
       },
     },
-    (args) => call(() => apply(args.task_id, { remove: args.remove, message: args.message })),
+    (args) =>
+      call(() =>
+        apply(args.task_id, {
+          remove: args.remove,
+          message: args.message,
+          trailers: args.trailers,
+          env: args.env,
+        }),
+      ),
   );
   server.registerTool(
     "task_reply",
@@ -270,6 +288,10 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
           .array(z.string())
           .optional()
           .describe("Replace the allowed path globs and take a new scope baseline."),
+        add_scope: z
+          .array(z.string())
+          .optional()
+          .describe("Append allowed path globs to the existing scope and keep its baseline."),
         scope_on_violation: ScopeOnViolationSchema.optional().describe(
           "Change the out-of-scope policy for a new or existing scope.",
         ),
@@ -294,6 +316,7 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
       call(() =>
         reply(args.task_id, args.prompt, args.as ?? "host", args.files, {
           scope: args.scope,
+          addScope: args.add_scope,
           scopeOnViolation: args.scope_on_violation,
           check: args.check,
           model: args.model,
