@@ -178,7 +178,8 @@ export const COMMANDS = {
     options: { stat: { type: "boolean", desc: "Print a diffstat instead of the patch" } },
   },
   apply: {
-    usage: "baton apply <task_id> [--remove] [--message <msg> | --message-file <path>]",
+    usage:
+      "baton apply <task_id> [--remove] [--message <msg> | --message-file <path>] [--trailer <Key: Value>]... [--env <KEY=VAL>]...",
     summary:
       "Bring an --isolate job's net change onto the current branch as one local commit; never pushes.",
     options: {
@@ -195,6 +196,18 @@ export const COMMANDS = {
         type: "string",
         arg: "path",
         desc: "Read the full commit message from a file; Baton appends its trailers",
+      },
+      trailer: {
+        type: "string",
+        multiple: true,
+        arg: "Key: Value",
+        desc: "Add a commit trailer (repeatable)",
+      },
+      env: {
+        type: "string",
+        multiple: true,
+        arg: "KEY=VAL",
+        desc: "Pass an environment variable to Git commit hooks (repeatable)",
       },
     },
   },

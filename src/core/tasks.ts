@@ -15,6 +15,7 @@ import {
   type CapabilitySummary,
 } from "#src/adapters/index";
 import {
+  ApplyInputSchema,
   parseCommandInput,
   ReplyInputSchema,
   StartInputSchema,
@@ -31,7 +32,13 @@ import {
 import { normalizeScopeInput, scopePromptPrefix } from "#src/git/scope";
 import { loadExcerpts, renderExcerpts } from "#src/git/snippets";
 import { removeTaskWorktree, resolveWorktreeProvider } from "#src/git/worktree";
-import { applyTree, diffTrees, forkPoint, netTree } from "#src/git/worktree-patch";
+import {
+  applyTree,
+  diffTrees,
+  forkPoint,
+  formatCommitMessage,
+  netTree,
+} from "#src/git/worktree-patch";
 import {
   buildRulesyncReport,
   discoverRules,
@@ -592,8 +599,20 @@ function defaultApplyMessage(meta: TaskMeta): string {
 /** One squash commit of the task's net change, cherry-picked onto the source repo's current branch. Never pushes. */
 export function apply(
   id: string,
-  options: { remove?: boolean; message?: string } = {},
+  options: {
+    remove?: boolean;
+    message?: string;
+    trailers?: string[];
+    env?: Record<string, string>;
+  } = {},
 ): ApplyResult {
+  const parsed = parseCommandInput(ApplyInputSchema, {
+    taskId: id,
+    remove: options.remove,
+    message: options.message,
+    trailers: options.trailers,
+    env: options.env,
+  });
   const running = new Error("Task is running; wait for it to finish.");
   if (status(id).status === "running") throw running;
   const release = lockTask(id);
@@ -601,13 +620,17 @@ export function apply(
   try {
     const meta = readMeta(id)!;
     if (meta.status === "running") throw running;
-    if (options.message !== undefined && !options.message.trim())
+    if (parsed.message !== undefined && !parsed.message.trim())
       throw new Error("Commit message is empty.");
     const { worktree, base, tree } = netChange(meta);
     const repo = resolveRepoRoot(worktree.source_cwd);
-    const body = options.message?.replace(/(?:\r?\n[ \t]*)+$/, "") ?? defaultApplyMessage(meta);
-    const message = `${body}\n\nBaton-Task: ${id}\nBaton-Target: ${meta.target}\n`;
-    const applied = applyTree(repo, base, tree, message);
+    const body = parsed.message ?? defaultApplyMessage(meta);
+    const message = formatCommitMessage(repo, body, [
+      ...(parsed.trailers ?? []),
+      `Baton-Task: ${id}`,
+      `Baton-Target: ${meta.target}`,
+    ]);
+    const applied = applyTree(repo, base, tree, message, { env: parsed.env });
     const result: ApplyResult = applied
       ? {
           task_id: id,
@@ -618,7 +641,7 @@ export function apply(
           removed: false,
         }
       : { task_id: id, status: "nothing_to_apply", repo, removed: false };
-    if (options.remove) {
+    if (parsed.remove) {
       const problem = removeTaskWorktree({
         repo,
         path: worktree.path,
