@@ -148,6 +148,7 @@ async function main(): Promise<void> {
       author: values.as ?? "host",
       files: values.file,
       scope: values.scope,
+      addScope: values["add-scope"],
       scopeOnViolation: values["scope-on-violation"],
       check: values.check,
       model: values.model,
@@ -155,6 +156,7 @@ async function main(): Promise<void> {
     });
     result = await reply(parsed.taskId, parsed.prompt, parsed.author ?? "host", parsed.files, {
       scope: parsed.scope,
+      addScope: parsed.addScope,
       scopeOnViolation: parsed.scopeOnViolation,
       check: parsed.check,
       model: parsed.model,

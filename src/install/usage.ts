@@ -208,7 +208,7 @@ export const COMMANDS = {
   },
   reply: {
     usage:
-      "baton reply <task_id> [--prompt <text> | stdin] [--as host|human] [--file <path>[:N[-M]]]... [--scope <glob>]... [--scope-on-violation warn|fail] [--check <cmd>] [--model <id>] [--effort <level>]",
+      "baton reply <task_id> [--prompt <text> | stdin] [--as host|human] [--file <path>[:N[-M]]]... [--scope <glob>]... [--scope-on-violation warn|fail] [--check <cmd>] [--model <id>] [--effort <level>] [--add-scope <glob>]...",
     summary: "Start the next turn in the same session, including after resumable startup failures.",
     options: {
       prompt: { type: "string", arg: "text", desc: "Reply text; read from stdin when omitted" },
@@ -219,6 +219,12 @@ export const COMMANDS = {
         multiple: true,
         arg: "glob",
         desc: "Replace allowed paths (repeatable) and take a new scope baseline",
+      },
+      "add-scope": {
+        type: "string",
+        multiple: true,
+        arg: "glob",
+        desc: "Append allowed paths (repeatable) to the existing scope and keep its baseline",
       },
       "scope-on-violation": {
         type: "string",
@@ -243,6 +249,7 @@ export const COMMANDS = {
     },
     notes: [
       "Requires an existing session. Eligible states: needs_input, success, scope_violation, readonly_violation, check_failed, quota_exceeded, not_authenticated, and failed with failure_reason in supervisor_exit, model_unavailable, pre_work_failed.",
+      "Use either --scope or --add-scope per reply.",
     ],
   },
   ls: {

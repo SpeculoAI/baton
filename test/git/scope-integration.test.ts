@@ -4,7 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { sandbox } from "#test/helpers";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+import { cli, sandbox } from "#test/helpers";
 
 function gitInit(cwd: string) {
   const git = (args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
@@ -203,6 +206,117 @@ test("reply replaces scope and baseline, then keeps them across turns", async (t
   assert.deepEqual(fourth.scope_baseline, second.scope_baseline);
 });
 
+test("reply adds scope in order and still detects earlier unapproved edits", async (t) => {
+  const s = sandbox(t);
+  gitInit(s.cwd);
+  s.env.FAKE_WRITE = "pending.txt";
+  const { task_id } = await s.run(
+    "start",
+    "--target",
+    "codex",
+    "--prompt",
+    "hi",
+    "--scope",
+    "keep.txt",
+    "--scope-on-violation",
+    "fail",
+  );
+  const first = await s.until(task_id);
+  assert.equal(first.status, "scope_violation");
+  assert.deepEqual(first.scope_violations, ["pending.txt"]);
+  assert.ok(first.scope_baseline?.head);
+
+  s.env.FAKE_WRITE = "approved.txt";
+  await s.run("reply", task_id, "--prompt", "continue");
+  const second = await s.until(task_id);
+  assert.equal(second.status, "scope_violation");
+  assert.deepEqual(second.scope_violations?.toSorted(), ["approved.txt", "pending.txt"]);
+
+  delete s.env.FAKE_WRITE;
+  s.env.FAKE_INPUT_FILE = path.join(s.home, "prompt.txt");
+  await s.run(
+    "reply",
+    task_id,
+    "--prompt",
+    "expand",
+    "--add-scope",
+    " approved.txt ",
+    "--add-scope",
+    "keep.txt",
+    "--add-scope",
+    "extra/**",
+    "--add-scope",
+    "approved.txt",
+  );
+  const expanded = await s.until(task_id);
+  assert.equal(expanded.status, "scope_violation");
+  assert.deepEqual(expanded.scope_violations, ["pending.txt"]);
+  assert.deepEqual(expanded.scope, ["keep.txt", "approved.txt", "extra/**"]);
+  assert.deepEqual(expanded.scope_baseline, first.scope_baseline);
+  assert.equal(expanded.scope_on_violation, "fail");
+  assert.deepEqual(s.turn(task_id, 3).scope_added, ["approved.txt", "extra/**"]);
+  assert.match(
+    fs.readFileSync(s.env.FAKE_INPUT_FILE, "utf8"),
+    /^\[Baton scope\] Only modify these paths \(post-check enforced\): keep\.txt, approved\.txt, extra\/\*\*\n\nexpand/,
+  );
+
+  await s.run(
+    "reply",
+    task_id,
+    "--prompt",
+    "approve again",
+    "--add-scope",
+    " approved.txt ",
+    "--scope-on-violation",
+    "warn",
+  );
+  const repeated = await s.until(task_id);
+  assert.equal(repeated.status, "success");
+  assert.deepEqual(repeated.scope_violations, ["pending.txt"]);
+  assert.equal(repeated.scope_on_violation, "warn");
+  assert.deepEqual(repeated.scope, expanded.scope);
+  assert.deepEqual(repeated.scope_baseline, first.scope_baseline);
+  assert.equal(Object.hasOwn(s.turn(task_id, 4), "scope_added"), false);
+});
+
+test("MCP task_reply advertises and forwards add_scope", async (t) => {
+  const s = sandbox(t);
+  gitInit(s.cwd);
+  const { task_id } = await s.run(
+    "start",
+    "--target",
+    "codex",
+    "--prompt",
+    "hi",
+    "--scope",
+    "keep.txt",
+  );
+  const first = await s.until(task_id);
+  const client = new Client({ name: "scope-test", version: "0" });
+  t.after(() => client.close());
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [cli, "mcp"],
+      env: s.env as Record<string, string>,
+    }),
+  );
+  const { tools } = await client.listTools();
+  const schema = tools.find(({ name }) => name === "task_reply")?.inputSchema;
+  assert.ok(schema?.properties?.add_scope);
+
+  const result = await client.callTool({
+    name: "task_reply",
+    arguments: { task_id, prompt: "expand via MCP", add_scope: ["extra/**"] },
+  });
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  const expanded = await s.until(task_id, (meta) => meta.turn === 2 && meta.status !== "running");
+  assert.equal(expanded.status, "success");
+  assert.deepEqual(expanded.scope, ["keep.txt", "extra/**"]);
+  assert.deepEqual(expanded.scope_baseline, first.scope_baseline);
+  assert.deepEqual(s.turn(task_id, 2).scope_added, ["extra/**"]);
+});
+
 test("reply rejects invalid scope updates without starting a turn", async (t) => {
   const s = sandbox(t);
   const { task_id } = await s.run("start", "--target", "codex", "--prompt", "hi");
@@ -217,6 +331,17 @@ test("reply rejects invalid scope updates without starting a turn", async (t) =>
     [["--scope", ""], "scope must not be empty."],
     [["--scope", "keep.txt", "--scope", " "], "scope must not be empty."],
     [["--scope", "!foo"], "scope does not support ! negation patterns."],
+    [
+      ["--add-scope", "extra/**"],
+      "Cannot use --add-scope without an existing scope; use --scope instead.",
+    ],
+    [
+      ["--scope", "keep.txt", "--add-scope", "extra/**"],
+      "--scope and --add-scope cannot be used together.",
+    ],
+    [["--add-scope", ""], "add-scope must not be empty."],
+    [["--add-scope", "extra/**", "--add-scope", " "], "add-scope must not be empty."],
+    [["--add-scope", " !extra/**"], "scope does not support ! negation patterns."],
   ] as const) {
     await assert.rejects(
       s.run("reply", task_id, "--prompt", "next", ...flags),
@@ -227,6 +352,7 @@ test("reply rejects invalid scope updates without starting a turn", async (t) =>
     );
   }
   assert.equal(s.meta(task_id).turn, 1);
+  assert.throws(() => s.turn(task_id, 2), { code: "ENOENT" });
 });
 
 test("scope: cwd subdirectory maps paths; outside is violation", async (t) => {

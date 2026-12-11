@@ -270,6 +270,10 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
           .array(z.string())
           .optional()
           .describe("Replace the allowed path globs and take a new scope baseline."),
+        add_scope: z
+          .array(z.string())
+          .optional()
+          .describe("Append allowed path globs to the existing scope and keep its baseline."),
         scope_on_violation: ScopeOnViolationSchema.optional().describe(
           "Change the out-of-scope policy for a new or existing scope.",
         ),
@@ -294,6 +298,7 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
       call(() =>
         reply(args.task_id, args.prompt, args.as ?? "host", args.files, {
           scope: args.scope,
+          addScope: args.add_scope,
           scopeOnViolation: args.scope_on_violation,
           check: args.check,
           model: args.model,

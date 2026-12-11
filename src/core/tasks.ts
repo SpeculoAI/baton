@@ -667,6 +667,7 @@ export async function reply(
   files?: string[],
   options?: {
     scope?: string[];
+    addScope?: string[];
     scopeOnViolation?: ScopeOnViolation;
     check?: string;
     model?: string;
@@ -676,12 +677,13 @@ export async function reply(
   taskDir(id);
   if (process.env.BATON_DELEGATION === "1")
     throw new Error("BATON_DELEGATION=1; refusing to delegate again.");
-  parseCommandInput(ReplyInputSchema, {
+  const { addScope } = parseCommandInput(ReplyInputSchema, {
     taskId: id,
     prompt,
     author,
     files,
     scope: options?.scope,
+    addScope: options?.addScope,
     scopeOnViolation: options?.scopeOnViolation,
     check: options?.check,
     model: options?.model,
@@ -765,6 +767,7 @@ export async function reply(
     const scope =
       requestedScope && normalizeScopeInput(requestedScope, options?.scopeOnViolation).scope;
     const snap = scope || meta.mode === "readonly" ? gitSnapshot(meta.cwd) : undefined;
+    let added: string[] | undefined;
     if (scope) {
       if (!snap?.head)
         throw new Error("With --scope, cwd must be a git repository (HEAD baseline required).");
@@ -772,6 +775,16 @@ export async function reply(
       next.scope_on_violation = options?.scopeOnViolation ?? meta.scope_on_violation ?? "warn";
       next.scope_baseline = snapshotToBaseline(snap);
       prepared.prompt = `${scopePromptPrefix(scope)}${prepared.prompt}`;
+    } else if (addScope !== undefined) {
+      if (!meta.scope?.length || !meta.scope_baseline)
+        throw new Error("Cannot use --add-scope without an existing scope; use --scope instead.");
+      const additions = new Set(addScope.map((glob) => glob.trim()));
+      for (const glob of meta.scope) additions.delete(glob);
+      added = [...additions];
+      next.scope = [...meta.scope, ...added];
+      if (options?.scopeOnViolation !== undefined)
+        next.scope_on_violation = options.scopeOnViolation;
+      prepared.prompt = `${scopePromptPrefix(next.scope)}${prepared.prompt}`;
     } else if (options?.scopeOnViolation !== undefined) {
       if (options.scopeOnViolation !== "warn" && options.scopeOnViolation !== "fail")
         throw new Error("scope-on-violation must be warn or fail.");
@@ -795,6 +808,7 @@ export async function reply(
       status: "running",
       files: prepared.files?.length ? prepared.files : undefined,
       excerpts: prepared.excerpts,
+      scope_added: added?.length ? added : undefined,
     });
     writeMeta(next);
   } finally {
