@@ -1,3 +1,5 @@
+import type { TaskMode } from "#src/types";
+
 export const OUTPUT_CONTRACT = [
   "Before finishing, end with one of the two endings below. Each marker must be on its own line.",
   "If the user must make a choice, stop; do not guess and do not continue with later steps:",
@@ -15,21 +17,46 @@ export const OUTPUT_CONTRACT = [
 ].join("\n");
 
 const SOURCE_TAG = /\[(read|ran|user|mem|codegraph|guess)\b[^\]\n]*\]/;
-const INPUT_CONTRACT = [
-  "Facts in this prompt carry source tags.",
-  "- [read …], [ran …], [user] and the code excerpts are current: use them directly and do not search the repository again to re-confirm them.",
+const SOURCE_TAG_RULES = [
+  "- [read …], [ran …], [user] and code excerpts are current: use them directly; do not re-read or broad-scan the repository to re-confirm them.",
   "- [mem …], [codegraph] and [guess] may be stale or wrong: verify them before relying on them.",
   "- If what you see contradicts a fact, stop and ask with BATON_DECISION.",
-].join("\n");
+];
 
-export function buildPrompt(prompt: unknown, files?: string[]) {
+type BuildPromptOptions = {
+  mode?: TaskMode;
+  checkCommand?: string;
+  hasExcerpts?: boolean;
+};
+
+function formatInlineCode(command: string): string {
+  const singleLine = command.replace(/\r?\n+/g, " ").trim();
+  let longest = 0;
+  for (const match of singleLine.matchAll(/`+/g)) {
+    longest = Math.max(longest, match[0].length);
+  }
+  const fence = "`".repeat(longest + 1);
+  return longest > 0 ? `${fence} ${singleLine} ${fence}` : `${fence}${singleLine}${fence}`;
+}
+
+export function buildPrompt(prompt: unknown, files?: string[], options?: BuildPromptOptions) {
   const focus = files?.length
     ? `Focus on these files:\n${files.map((file) => `- ${file}`).join("\n")}\n\n`
     : "";
   const body = String(prompt).trim();
+  const handoffLines: string[] = [];
   // Excerpts are appended to the prompt before this check, so their source tags count too.
-  const input = SOURCE_TAG.test(body) ? `${INPUT_CONTRACT}\n\n` : "";
-  return `${focus}${body}\n\n${input}${OUTPUT_CONTRACT}`;
+  if (options?.mode !== "readonly" && (options?.hasExcerpts || SOURCE_TAG.test(body))) {
+    handoffLines.push(...SOURCE_TAG_RULES);
+  }
+  const check = options?.checkCommand?.trim();
+  if (check) {
+    handoffLines.push(
+      `- Post-turn check: Baton runs ${formatInlineCode(check)} automatically after your turn ends; run focused tests as needed, but do not re-run this full gate at the end.`,
+    );
+  }
+  const handoff = handoffLines.length ? `[Baton handoff]\n${handoffLines.join("\n")}\n\n` : "";
+  return `${handoff}${focus}${body}\n\n${OUTPUT_CONTRACT}`;
 }
 
 export function interpret(

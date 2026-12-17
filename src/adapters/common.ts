@@ -9,12 +9,53 @@ const VERIFY_COMMAND =
   /^(?:npm|pnpm|yarn|npx|node[ \t]+--test|vitest|jest|tsc|eslint|prettier|pytest|go[ \t]+test|cargo|make)(?=\s|$)/;
 const EXPLORE_COMMAND =
   /^(?:rg|grep|cat|sed[ \t]+-n|head|tail|ls|find|fd|wc|nl|tree|stat|git[ \t]+(?:status|log|show|diff|grep|ls-files|blame)|codegraph)(?=\s|$)/;
+const EDIT_COMMAND = /^(?:apply_patch(?=\s|$)|(?:sed|perl)[ \t]+(?:-[^\s]*i|--in-place)(?=\s|$))/;
+const SCRIPT_RUNNER = /^(?:python3?|node)(?=\s|$)/;
+const GENERIC_SCRIPT_WRITE =
+  /\.(?:write_text|write_bytes)\s*\(|\b(?:writeFileSync|appendFileSync|writeFile)\s*\(|\bopen\s*\([^)\n]*,\s*['"][^'"]*[wa]/;
+const SCRIPT_WRITE_TARGET =
+  /(?:Path\s*\(\s*(['"])([^'"]+)\1\s*\)\s*\.\s*write_(?:text|bytes)|(?:writeFileSync|appendFileSync|writeFile)\s*\(\s*(['"])([^'"]+)\3|\bopen\s*\(\s*(['"])([^'"]+)\5\s*,\s*['"][^'"]*[wa])/g;
+
+function isTempTarget(raw: string): boolean {
+  const target = raw.replace(/^['"]|['"]$/g, "");
+  return /^(?:&|\/dev\/null$|\/tmp(?:\/|$)|\$TMPDIR\b|\$\{TMPDIR\})/.test(target);
+}
+
+function hasFileRedirect(segment: string): boolean {
+  const pattern = /"(?:\\.|[^"\\])*"|'[^']*'|\\[^\r\n]|(\d*&?>>?\|?)[ \t]*([^\s;&|<>]+)/g;
+  for (const match of segment.matchAll(pattern)) {
+    const op = match[1];
+    const target = match[2];
+    if (!op || !target) continue;
+    if (/^(?:2|&)/.test(op)) continue;
+    if (!isTempTarget(target)) return true;
+  }
+  return false;
+}
+
+function isTeeFileWrite(segment: string): boolean {
+  if (!/^tee(?=\s|$)/.test(segment)) return false;
+  const args = segment.trim().split(/\s+/).slice(1);
+  return args.some((arg) => !arg.startsWith("-") && !isTempTarget(arg));
+}
+
+function isInlineScriptWrite(rawBody: string, commands: string[]): boolean {
+  if (!commands.some((segment) => SCRIPT_RUNNER.test(segment))) return false;
+  if (!GENERIC_SCRIPT_WRITE.test(rawBody)) return false;
+  const targets: string[] = [];
+  for (const match of rawBody.matchAll(SCRIPT_WRITE_TARGET)) {
+    const target = match[2] ?? match[4] ?? match[6];
+    if (target) targets.push(target);
+  }
+  return targets.length === 0 || targets.some((target) => !isTempTarget(target));
+}
 
 export function shellIntent(command: string): ShellIntent | undefined {
   const text = command.trim();
   const wrapper = /^(?:[^\s]+\/)?(?:zsh|bash|sh)[ \t]+-(?:lc|c)[ \t]+(['"])([\s\S]*)\1$/.exec(text);
+  const rawBody = wrapper?.[2] ?? text;
   // shortcut: skips common single heredocs, use a shell parser if complex syntax needs accurate classification.
-  const body = (wrapper?.[2] ?? text).replace(
+  const body = rawBody.replace(
     /(?<!<)<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\b\1([^\r\n]*)\r?\n[\s\S]*?^\t*\2\r?$/gm,
     "$3",
   );
@@ -27,6 +68,15 @@ export function shellIntent(command: string): ShellIntent | undefined {
   }
   segments.push(body.slice(start));
   const commands = segments.map((segment) => segment.trim()).filter(Boolean);
+  if (
+    commands.some(
+      (segment) =>
+        EDIT_COMMAND.test(segment) || isTeeFileWrite(segment) || hasFileRedirect(segment),
+    ) ||
+    isInlineScriptWrite(rawBody, commands)
+  ) {
+    return "edit";
+  }
   if (commands.some((segment) => VERIFY_COMMAND.test(segment))) return "verify";
   if (commands.length && commands.every((segment) => EXPLORE_COMMAND.test(segment)))
     return "explore";

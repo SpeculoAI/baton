@@ -319,7 +319,11 @@ export async function supervise(id: string): Promise<void> {
     spec = adapter.build({
       bin,
       cwd: meta.cwd,
-      prompt: buildPrompt(turn.prompt, turn.files),
+      prompt: buildPrompt(turn.prompt, turn.files, {
+        mode: meta.mode,
+        checkCommand: meta.check_command,
+        hasExcerpts: Boolean(turn.excerpts?.length),
+      }),
       sessionId: meta.session_id,
       reasoningEffort: meta.reasoning_effort ?? null,
       model: meta.model ?? null,

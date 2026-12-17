@@ -7,7 +7,7 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-import { OUTPUT_CONTRACT } from "#src/core/contract";
+import { buildPrompt, OUTPUT_CONTRACT } from "#src/core/contract";
 import { cli, sandbox } from "#test/helpers";
 
 function git(cwd: string, ...args: string[]): string {
@@ -68,7 +68,7 @@ test("start sends Focus, scope, rules, host prompt, excerpts and output contract
   ].join("\n\n");
   assert.equal(
     fs.readFileSync(inputFile, "utf8"),
-    `Focus on these files:\n- CLAUDE.md\n\n${expected}\n\n${OUTPUT_CONTRACT}`,
+    buildPrompt(expected, ["CLAUDE.md"], { hasExcerpts: true }),
   );
   const turn = s.turn(started.task_id);
   assert.equal(turn.prompt, expected);
@@ -102,7 +102,13 @@ test("start --isolate reads excerpts from HEAD using the mapped task cwd", async
   assert.equal((await s.until(started.task_id)).status, "success");
   assert.equal(
     fs.readFileSync(inputFile, "utf8"),
-    `inspect\n\n${EXCERPT_HEADER}\n\ncode.ts:1-1\n\`\`\`\nhead content\n\`\`\`\n\n${OUTPUT_CONTRACT}`,
+    buildPrompt(
+      `inspect\n\n${EXCERPT_HEADER}\n\ncode.ts:1-1\n\`\`\`\nhead content\n\`\`\``,
+      undefined,
+      {
+        hasExcerpts: true,
+      },
+    ),
   );
   assert.deepEqual(s.turn(started.task_id).excerpts, ["code.ts:01"]);
 });
@@ -243,7 +249,7 @@ test("reply reads worktree excerpts and only uses this turn's Focus paths", asyn
   const prompt = `second\n\n${EXCERPT_HEADER}\n\nsrc/a.ts:1-2\n\`\`\`\nworktree edit\nsecond line\n\`\`\``;
   assert.equal(
     fs.readFileSync(inputFile, "utf8"),
-    `Focus on these files:\n- second.txt\n\n${prompt}\n\n${OUTPUT_CONTRACT}`,
+    buildPrompt(prompt, ["second.txt"], { hasExcerpts: true }),
   );
   const turn = s.turn(task_id, 2);
   assert.equal(turn.prompt, prompt);

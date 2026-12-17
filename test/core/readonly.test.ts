@@ -113,3 +113,25 @@ test("readonly: reply uses a fresh baseline that includes changes made between t
   const second = await s.until(started.task_id);
   assert.equal(second.status, "success");
 });
+
+test("readonly skips source-tag trust rules in worker stdin even with tags and excerpts", async (t) => {
+  const s = sandbox(t);
+  gitInit(s.cwd);
+  const inputFile = path.join(s.home, "input.txt");
+  s.env.FAKE_INPUT_FILE = inputFile;
+  const started = await s.run(
+    "start",
+    "--target",
+    "codex",
+    "--mode",
+    "readonly",
+    "--prompt",
+    "[read keep.txt:1] Independent review.",
+    "--file",
+    "keep.txt:1",
+  );
+  assert.equal((await s.until(started.task_id)).status, "success");
+  const sent = fs.readFileSync(inputFile, "utf8");
+  assert.doesNotMatch(sent, /\[Baton handoff\]/);
+  assert.doesNotMatch(sent, /use them directly/);
+});
