@@ -129,7 +129,7 @@ export type TaskMeta = {
   check?: CheckResult;
 };
 export type ToolKind = "read" | "search" | "edit" | "shell" | "other";
-export type ShellIntent = "explore" | "verify";
+export type ShellIntent = "explore" | "verify" | "edit";
 export type TurnActivity = {
   tool_calls: number;
   by_kind: Record<ToolKind, number>;

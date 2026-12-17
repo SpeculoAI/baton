@@ -17,11 +17,38 @@ test("shellIntent 类别和优先级", () => {
     ["cd /tmp && go test ./...", "verify"],
     ["cat <<'EOF'\nnpm test\nEOF", "explore"],
     ["cat <<-EOF\n\tnpm test\n\tEOF\npnpm test", "verify"],
-    ["cat <<EOF > out\ntext\nEOF\nmv out result", undefined],
+    ["cat <<EOF > out\ntext\nEOF\nmv out result", "edit"],
     ["ls src && git add src/contract.ts", undefined],
     ["git add . && npm test", "verify"],
     ["sed -n '1,5p' src/contract.ts", "explore"],
-    ["sed -i '' 's/a/b/' src/contract.ts", undefined],
+    ["sed -i '' 's/a/b/' src/contract.ts", "edit"],
+    ["sed --in-place 's/a/b/' src/contract.ts", "edit"],
+    ["perl -pi -e 's/a/b/' src/contract.ts", "edit"],
+    ["apply_patch <<'EOF'\n*** Begin Patch\n*** End Patch\nEOF", "edit"],
+    ["/bin/zsh -lc \"cat > src/a.ts <<'EOF'\nexport const x = 1;\nEOF\"", "edit"],
+    ["echo hi >> notes.md", "edit"],
+    ["printf 'ok' | tee src/out.txt", "edit"],
+    ["cat > test/foo.test.ts <<'EOF'\n// test\nEOF\nnpm test", "edit"],
+    ["python3 - <<'PY'\nfrom pathlib import Path\nPath('src/a.ts').write_text('ok')\nPY", "edit"],
+    ["node -e \"require('fs').writeFileSync('src/a.ts', 'ok')\"", "edit"],
+    ["ls -d .codegraph 2>/dev/null", "explore"],
+    ["rg 'a > b' src", "explore"],
+    ["npm test > /tmp/test.log 2>&1", "verify"],
+    ["echo hi | tee /tmp/out.log", undefined],
+    ["echo hi > /dev/null", undefined],
+    ['echo hi > "$TMPDIR/out.log"', undefined],
+    [
+      "python3 - <<'PY'\nfrom pathlib import Path\nprint(Path('src/a.ts').read_text())\nPY",
+      undefined,
+    ],
+    [
+      "python3 - <<'PY'\nfrom pathlib import Path\nPath('/tmp/probe.txt').write_text('ok')\nPY",
+      undefined,
+    ],
+    [
+      "python3 - <<'PY'\nfrom pathlib import Path\ndata = open('src/a.ts', 'r').read()\nPath('/tmp/probe.txt').write_text(data)\nPY",
+      undefined,
+    ],
     ["node script.js", undefined],
     ["go build ./...", undefined],
     ["npm-extra test", undefined],
@@ -64,6 +91,26 @@ test("summarizeEvents 统计所有工具调用及首次编辑位置", () => {
   assert.equal(summarizeEvents([tool("edit"), tool("read")]).activity.before_first_edit, 0);
   assert.equal(summarizeEvents([tool("read")]).activity.before_first_edit, null);
   assert.equal(summarizeEvents([]).activity.tool_calls, 0);
+
+  const shellEdited = summarizeEvents([
+    tool("read"),
+    tool("shell", "explore"),
+    tool("shell", "edit"),
+    tool("edit"),
+  ]);
+  assert.equal(shellEdited.activity.before_first_edit, 2);
+  assert.deepEqual(shellEdited.activity.by_kind, {
+    read: 1,
+    search: 0,
+    edit: 1,
+    shell: 2,
+    other: 0,
+  });
+
+  const onlyShellEdit = summarizeEvents([tool("shell", "edit")]);
+  assert.equal(onlyShellEdit.activity.before_first_edit, 0);
+  assert.equal(onlyShellEdit.activity.by_kind.edit, 0);
+  assert.equal(onlyShellEdit.activity.by_kind.shell, 1);
 });
 
 test("summarizeEvents 取最后一个 usage 并去除事件元数据", () => {

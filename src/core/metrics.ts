@@ -31,7 +31,8 @@ export function summarizeEvents(events: Iterable<EventData>): {
     }
     if (event.type !== "tool_call") continue;
     const kind = event.kind ?? "other";
-    if (kind === "edit" && activity.before_first_edit === null) {
+    const isEdit = kind === "edit" || (kind === "shell" && event.intent === "edit");
+    if (isEdit && activity.before_first_edit === null) {
       activity.before_first_edit = activity.tool_calls;
     }
     activity.tool_calls++;
