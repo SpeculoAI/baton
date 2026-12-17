@@ -399,7 +399,7 @@ Repeat `--file <path>[:N[-M]]` on `start` or `reply` to attach files to that tur
 - **Plain path** goes only into the turn's `Focus on these files` list, as before.
 - **Path with line numbers** adds the excerpt after the host prompt. The original argument is recorded in `turn.excerpts`.
 
-The worker prompt orders the blocks as Focus → scope prefix → rules pointer → host prompt → Code excerpts → input contract (when a source tag matches) → output contract. Optional blocks appear when present.
+The worker prompt orders the blocks as `[Baton handoff]` (when source-tag/excerpt rules or `--check` apply) → Focus → scope prefix → rules pointer → host prompt → Code excerpts → output contract. Optional blocks appear when present.
 
 Baton reads excerpts synchronously during `start` or `reply` and stores the rendered text in `prompt` in `turns/<n>.json`. Relative paths resolve from the task's `cwd`. With `--isolate`, `start` reads from the new worktree created from `HEAD`. By default, this excludes uncommitted edits in the source checkout. `reply` reads the current contents of that same worktree.
 
@@ -432,13 +432,14 @@ Use the fixed English tags below to mark the source of facts in a handoff brief.
 | `[codegraph]` | A structural finding from a code index, such as a call path or affected code | Verify before relying on it. |
 | `[guess]` | The host's hypothesis | Verify before relying on it. |
 
-When the current turn's prompt contains a tag matching `/\[(read|ran|user|mem|codegraph|guess)\b[^\]\n]*\]/`, Baton inserts the input contract immediately before the output contract. The same rule applies to `reply` turns. Tags in code excerpts count because the excerpts are appended to the prompt. The separate Focus list is outside the match. Prompts without a matching tag are unchanged.
+When the current turn is not `--mode readonly` and either the prompt contains a tag matching `/\[(read|ran|user|mem|codegraph|guess)\b[^\]\n]*\]/` or the turn includes `--file` excerpts, Baton prepends the source-tag rules in a compact `[Baton handoff]` block at the top of the prompt. When `--check` is configured, Baton also includes a `Post-turn check` line in `[Baton handoff]` on every turn (including `reply`, and under `--mode readonly`) so the worker knows Baton runs the acceptance command automatically after the turn ends. Tags in code excerpts count because the excerpts are appended to the prompt. The separate Focus list is outside the match. Plain prompts without matching tags, excerpts, or `--check` are unchanged.
 
 ```text
-Facts in this prompt carry source tags.
-- [read …], [ran …], [user] and the code excerpts are current: use them directly and do not search the repository again to re-confirm them.
+[Baton handoff]
+- [read …], [ran …], [user] and code excerpts are current: use them directly; do not re-read or broad-scan the repository to re-confirm them.
 - [mem …], [codegraph] and [guess] may be stale or wrong: verify them before relying on them.
 - If what you see contradicts a fact, stop and ask with BATON_DECISION.
+- Post-turn check: Baton runs `<check_command>` automatically after your turn ends; run focused tests as needed, but do not re-run this full gate at the end.
 ```
 
 The template sections are `Goal`, `Done when`, `Known facts`, `Already ruled out`, `Change points`, `Constraints`, and the optional `Tools hint`. See [Handoff brief in the baton-rescue skill](../skills/baton-rescue/SKILL.md#handoff-brief).
@@ -564,7 +565,7 @@ Task directories are never deleted automatically; use `baton prune --older <days
 
 ### Turn metrics and events
 
-- `activity` summarizes the turn's tool calls. `tool_calls` is the total and `by_kind` counts `read`, `search`, `edit`, `shell`, and `other`. `explore` counts reads, searches, and shell calls marked `explore`. `verify` counts shell calls marked `verify`. `before_first_edit` counts calls before the first `edit` and is `null` when the turn has no edit.
+- `activity` summarizes the turn's tool calls. `tool_calls` is the total and `by_kind` counts `read`, `search`, `edit`, `shell`, and `other`. `explore` counts reads, searches, and shell calls marked `explore`. `verify` counts shell calls marked `verify`. `before_first_edit` counts calls before the first `edit` (including shell calls marked `edit` for explicit non-temp file writes) and is `null` when the turn has no edit.
 - `usage` holds token counts. `input` includes cached input, `cached_input` is the cache-read portion, and `output` is the output count. `reasoning` is optional. `raw` preserves the numeric top-level fields of the source usage object.
 
 | Target | Source | `input` | `cached_input` | `output` | `reasoning` |

@@ -399,7 +399,7 @@ baton mcp                             # 启动 MCP 服务（stdio）
 - **普通路径**沿用原行为，只进入本轮的 `Focus on these files` 列表。
 - **带行号的路径**将摘录接在宿主 prompt 后。原始参数记录在 `turn.excerpts`。
 
-执行者收到的 prompt 按以下顺序排列，未启用的部分省略。Focus → scope 前缀 → rules pointer → 宿主 prompt → Code excerpts → input contract（匹配来源标签时）→ output contract。
+执行者收到的 prompt 按以下顺序排列，未启用的部分省略。`[Baton handoff]`（来源标签/代码摘录或 `--check` 生效时）→ Focus → scope 前缀 → rules pointer → 宿主 prompt → Code excerpts → output contract。
 
 Baton 在 `start` 或 `reply` 时同步读取摘录，并将渲染后的内容写入 `turns/<n>.json` 的 `prompt`。相对路径以任务的 `cwd` 为基准。使用 `--isolate` 时，`start` 从基于 `HEAD` 新建的 worktree 读取，默认不包含源工作区未提交的改动。`reply` 读取同一 worktree 当时的内容。
 
@@ -432,13 +432,14 @@ Baton 在读取摘录前检查用户给的原路径和解析后的实际路径�
 | `[codegraph]` | 来自代码索引的结构性结论，例如调用路径或受影响的代码 | 核对后再依赖。 |
 | `[guess]` | 宿主的推测 | 核对后再依赖。 |
 
-本轮 prompt 出现与 `/\[(read|ran|user|mem|codegraph|guess)\b[^\]\n]*\]/` 匹配的标签时，Baton 在输出合约前插入输入合约。`reply` 轮同样适用。代码摘录接在 prompt 后，因此其中的标签也计入。单独的 Focus 列表不参与匹配。没有匹配标签的 prompt 不受影响。
+非 `--mode readonly` 下，只要本轮 prompt 出现与 `/\[(read|ran|user|mem|codegraph|guess)\b[^\]\n]*\]/` 匹配的标签，或本轮附带了 `--file` 代码摘录，Baton 就会在 prompt 顶部插入紧凑的 `[Baton handoff]` 区块说明来源标签与摘录的可信度规则（`--mode readonly` 下跳过该可信度规则，避免影响独立评审）。当任务配置了 `--check` 时，每轮（含 `reply` 与 `--mode readonly`）都会在 `[Baton handoff]` 中附带一行 `Post-turn check` 声明，告知执行者 Baton 会在本轮结束后自动运行验收命令。代码摘录接在 prompt 后，因此其中的标签也计入；单独的 Focus 列表不参与匹配。没有匹配标签、摘录和 `--check` 的裸 prompt 不受影响。
 
 ```text
-Facts in this prompt carry source tags.
-- [read …], [ran …], [user] and the code excerpts are current: use them directly and do not search the repository again to re-confirm them.
+[Baton handoff]
+- [read …], [ran …], [user] and code excerpts are current: use them directly; do not re-read or broad-scan the repository to re-confirm them.
 - [mem …], [codegraph] and [guess] may be stale or wrong: verify them before relying on them.
 - If what you see contradicts a fact, stop and ask with BATON_DECISION.
+- Post-turn check: Baton runs `<check_command>` automatically after your turn ends; run focused tests as needed, but do not re-run this full gate at the end.
 ```
 
 模板包含 `Goal`、`Done when`、`Known facts`、`Already ruled out`、`Change points`、`Constraints` 和可选的 `Tools hint`。见 [baton-rescue skill 的 Handoff brief 章节](../skills/baton-rescue/SKILL.md#handoff-brief)。
@@ -564,7 +565,7 @@ MCP 是同一套逻辑的薄壳，进程里不存任何任务状态，重启 MCP
 
 ### 轮次指标与事件
 
-- `activity` 汇总本轮工具调用。`tool_calls` 是总次数，`by_kind` 分别统计 `read`、`search`、`edit`、`shell` 和 `other`。`explore` 统计读取、搜索和标为 `explore` 的 shell 调用。`verify` 统计标为 `verify` 的 shell 调用。`before_first_edit` 是首次 `edit` 前的调用次数，本轮没有编辑时为 `null`。
+- `activity` 汇总本轮工具调用。`tool_calls` 是总次数，`by_kind` 分别统计 `read`、`search`、`edit`、`shell` 和 `other`。`explore` 统计读取、搜索和标为 `explore` 的 shell 调用。`verify` 统计标为 `verify` 的 shell 调用。`before_first_edit` 是首次编辑（`kind` 为 `edit`，或明确写非临时文件且标为 `edit` 的 shell 调用）前的调用次数，本轮没有编辑时为 `null`。
 - `usage` 记录 token 数。`input` 是含缓存的总输入，`cached_input` 是其中从缓存读取的部分，`output` 是输出。`reasoning` 为可选字段。`raw` 保留来源用量对象的顶层数值字段。
 
 | 执行者 | 来源 | `input` | `cached_input` | `output` | `reasoning` |
