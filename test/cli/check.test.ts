@@ -32,6 +32,8 @@ const checkEvents = (events: { type: string }[]) =>
 
 test("--check passing: success, check recorded on meta and turn, check events emitted", async (t) => {
   const s = sandbox(t);
+  const inputFile = path.join(s.home, "input.txt");
+  s.env.FAKE_INPUT_FILE = inputFile;
   const started = await s.run(
     "start",
     "--target",
@@ -44,6 +46,10 @@ test("--check passing: success, check recorded on meta and turn, check events em
   assert.equal(started.check_command, "exit 0");
   const done = await s.until(started.task_id);
   assert.equal(done.status, "success");
+  assert.match(
+    fs.readFileSync(inputFile, "utf8"),
+    /^\[Baton handoff\]\n- Post-turn check: Baton runs `exit 0` automatically after your turn ends;[\s\S]*\n\nhi\n\n/,
+  );
   assert.equal(done.check?.status, "passed");
   assert.equal(done.check?.exit_code, 0);
   assert.equal(typeof done.check?.duration_ms, "number");
@@ -54,6 +60,24 @@ test("--check passing: success, check recorded on meta and turn, check events em
     ["check_started", "check_ended"],
   );
   assert.equal((events[1] as { status?: string }).status, "passed");
+
+  await s.run("reply", started.task_id, "--prompt", "turn 2");
+  assert.equal((await s.until(started.task_id)).status, "success");
+  assert.match(
+    fs.readFileSync(inputFile, "utf8"),
+    /^\[Baton handoff\]\n- Post-turn check: Baton runs `exit 0` automatically/,
+  );
+
+  await s.run("reply", started.task_id, "--prompt", "turn 3", "--check", "exit 0 && exit 0");
+  assert.equal((await s.until(started.task_id)).status, "success");
+  assert.match(
+    fs.readFileSync(inputFile, "utf8"),
+    /^\[Baton handoff\]\n- Post-turn check: Baton runs `exit 0 && exit 0` automatically/,
+  );
+
+  await s.run("reply", started.task_id, "--prompt", "turn 4", "--check", "");
+  assert.equal((await s.until(started.task_id)).status, "success");
+  assert.doesNotMatch(fs.readFileSync(inputFile, "utf8"), /Post-turn check:/);
 });
 
 test("--check failing: check_failed with exit code, output tail in summary and raw log", async (t) => {
