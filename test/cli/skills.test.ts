@@ -124,7 +124,7 @@ test("rescue: --model + scope_violation terminal state; orchestrate brief covers
   const rescue = read("baton-rescue");
   const orchestrate = read("baton-orchestrate");
   assert.match(rescue, /--model <id>/);
-  assert.match(rescue, /Cursor, Codex, Claude, Agy and Kimi/);
+  assert.match(rescue, /Cursor, Codex, Agy and Kimi/);
   assert.match(rescue, /Cursor and Kimi reject `--effort`/);
   assert.match(rescue, /scope_violation/);
   assert.match(rescue, /scope_violations/);

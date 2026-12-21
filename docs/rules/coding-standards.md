@@ -13,7 +13,7 @@
 src/
   cli.ts, mcp.ts, types.ts  # 入口与纯类型叶节点（保持 dist/cli.js 入口路径）
   shared/                   # 无业务依赖底层工具（process, redact, version）
-  adapters/                 # 各 CLI 适配器（index, common, agy, claude, codex, cursor, kimi）
+  adapters/                 # 各 CLI 适配器（index, common, agy, codex, cursor, kimi）
   git/                      # Git、Worktree、Scope、代码片段
   rules/                    # Rules 发现与 Rulesync 集成
   core/                     # 任务编排、监督、持久化、指标与事件流

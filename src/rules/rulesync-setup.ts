@@ -446,11 +446,6 @@ export async function rulesInit(input: {
   }
   if (source.kind === "template") cleanTemplate(root);
   else pruneEmptySources(root);
-  const local = path.join(root, ".rulesync", "rules", "CLAUDE.local.md");
-  if (fs.existsSync(local)) {
-    fs.rmSync(local);
-    notes.push("CLAUDE.local.md is personal; it was not imported into .rulesync/.");
-  }
   if (!hadConfig) writeConfig(root, targets);
   else notes.push("Kept the existing rulesync.jsonc; its targets and features were not changed.");
   prompt?.stepDone?.(

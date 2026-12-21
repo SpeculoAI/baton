@@ -186,7 +186,7 @@ test("wait, apply, and rules init encode mutual exclusion", () => {
   assert.throws(
     () =>
       parseCommandInput(RulesInitInputSchema, {
-        source: "claude",
+        source: "codexcli",
         template: true,
         positionals: [],
       }),

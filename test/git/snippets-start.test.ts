@@ -36,7 +36,7 @@ test("start sends Focus, scope, rules, host prompt, excerpts and output contract
   const s = sandbox(t);
   const inputFile = path.join(s.home, "input.txt");
   s.env.FAKE_INPUT_FILE = inputFile;
-  fs.writeFileSync(path.join(s.cwd, "CLAUDE.md"), "# project rules\n");
+  fs.writeFileSync(path.join(s.cwd, ".cursorrules"), "# project rules\n");
   fs.writeFileSync(
     path.join(s.cwd, "code.ts"),
     "line one\n  code with ``` backticks\r\nlast line\nexcluded\n",
@@ -54,25 +54,25 @@ test("start sends Focus, scope, rules, host prompt, excerpts and output contract
     "--rules",
     "pointer",
     "--file",
-    "CLAUDE.md",
+    ".cursorrules",
     "--file",
     "./code.ts:2-3",
   );
   assert.equal((await s.until(started.task_id)).status, "success");
   const expected = [
     "[Baton scope] Only modify these paths (post-check enforced): code.ts",
-    "This repository has project rules your CLI does not load automatically:\n- CLAUDE.md\n" +
+    "This repository has project rules your CLI does not load automatically:\n- .cursorrules\n" +
       "Before editing, read each file above (and any files they reference with @path) and follow those rules.",
     "host prompt",
     `${EXCERPT_HEADER}\n\n./code.ts:2-3\n\`\`\`\`\n  code with \`\`\` backticks\r\nlast line\n\`\`\`\``,
   ].join("\n\n");
   assert.equal(
     fs.readFileSync(inputFile, "utf8"),
-    buildPrompt(expected, ["CLAUDE.md"], { hasExcerpts: true }),
+    buildPrompt(expected, [".cursorrules"], { hasExcerpts: true }),
   );
   const turn = s.turn(started.task_id);
   assert.equal(turn.prompt, expected);
-  assert.deepEqual(turn.files, ["CLAUDE.md"]);
+  assert.deepEqual(turn.files, [".cursorrules"]);
   assert.deepEqual(turn.excerpts, ["./code.ts:2-3"]);
 });
 

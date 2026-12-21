@@ -8,8 +8,8 @@
   <a href="https://github.com/SpeculoAI/baton/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/SpeculoAI/baton/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
   <a href="https://www.npmjs.com/package/@speculoai/baton"><img src="https://img.shields.io/npm/v/@speculoai/baton?style=flat-square&color=111111&label=npm" alt="npm"></a>
   <img src="https://img.shields.io/node/v/@speculoai/baton?style=flat-square&color=111111" alt="Node 版本">
-  <img src="https://img.shields.io/badge/hosts-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Cursor%20%C2%B7%20Antigravity%20%C2%B7%20Gemini-111111?style=flat-square" alt="支持的宿主">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square" alt="MIT 许可证"></a>
+  <img src="https://img.shields.io/badge/hosts-Codex%20%C2%B7%20Cursor%20%C2%B7%20Antigravity%20%C2%B7%20Gemini-111111?style=flat-square" alt="支持的宿主">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-111111?style=flat-square" alt="MITNC-1.0 许可证"></a>
 </p>
 
 <p align="center">
@@ -23,11 +23,11 @@
 
 ---
 
-你正在 Claude Code 里干活。同一台电脑上还装着 Codex，已经登录、已经付了费，却闲着。Baton 让你正在对话的这个 Agent 把一块有边界的代码任务交给那个 Agent：盯着它跑、替你转达它的问题，最后把结果带回来。
+你正在 Cursor 里干活。同一台电脑上还装着 Codex，已经登录、已经付了费，却闲着。Baton 让你正在对话的这个 Agent 把一块有边界的代码任务交给那个 Agent：盯着它跑、替你转达它的问题，最后把结果带回来。
 
 **任何 Agent 都能当主控，任何 Agent 都能当执行者。** 不需要 API Key，不需要服务器，不上云。每个 Agent 都用它自己的登录和订阅额度。
 
-可派工的执行者：`codex`（Codex CLI）· `claude`（Claude Code）· `cursor`（Cursor Agent CLI）· `agy`（Antigravity）· `kimi`（Kimi Code CLI）。
+可派工的执行者：`codex`（Codex CLI）· `cursor`（Cursor Agent CLI）· `agy`（Antigravity）· `kimi`（Kimi Code CLI）。
 
 ## 前后对比
 
@@ -70,7 +70,7 @@ npx @speculoai/baton install
 baton agents
 ```
 
-`npm i -g @speculoai/baton` 只升级 CLI。用 `baton update` 或 `npx @speculoai/baton@latest update` 同时更新 CLI 和已记录的宿主插件。升级后重开已打开的 agent 会话，加载新版 skills 和 MCP。安装时加 `--dry-run` 会列出可能执行的更新步骤。安装参数（`--only`、`--force`、`--dry-run`）、各宿主的手动安装方式，以及 Claude Desktop、Windsurf、Zed 的 MCP 配置，见[完整手册](docs/reference.zh-CN.md#安装指南-installation)。
+`npm i -g @speculoai/baton` 只升级 CLI。用 `baton update` 或 `npx @speculoai/baton@latest update` 同时更新 CLI 和已记录的宿主插件。升级后重开已打开的 agent 会话，加载新版 skills 和 MCP。安装时加 `--dry-run` 会列出可能执行的更新步骤。安装参数（`--only`、`--force`、`--dry-run`）、各宿主的手动安装方式，以及 Windsurf、Zed 的 MCP 配置，见[完整手册](docs/reference.zh-CN.md#安装指南-installation)。
 
 ## 怎么用
 
@@ -78,7 +78,7 @@ baton agents
 
 ```text
 把这个失败的测试交给 codex 修
-让 claude 只读地审一下这次 diff
+让 agy 只读地审一下这次 diff
 把迁移拆成三个任务，分给 codex 和 cursor 跑
 ```
 
@@ -95,7 +95,7 @@ baton wait <task_id> --for 50                                          # 反复�
 baton tail -f <task_id>
 ```
 
-没指定目标时默认交给 `codex`；如果你本来就在 Codex 里，就交给 `claude`。Baton 永远不会把任务派给你当前正在用的那个 Agent。
+没指定目标时默认交给 `codex`；如果你本来就在 Codex 里，则从 `baton agents` 已安装的其它执行者里选一个或询问你。Baton 永远不会把任务派给你当前正在用的那个 Agent。
 
 ## 你会得到什么
 
@@ -123,7 +123,7 @@ baton tail -f <task_id>
 ## 工作原理
 
 ```
-主控 Agent ──shell──> baton start ──拉起独立的守护进程──> 执行者 CLI（codex / claude / ...）
+主控 Agent ──shell──> baton start ──拉起独立的守护进程──> 执行者 CLI（codex / cursor / ...）
     │                     │ 立刻返回 task_id                │ 流式输出 → 统一事件
     │                     ▼                                 │
     │             ~/.baton/tasks/<id>/  <────── 唯一写者 ───┘
@@ -168,7 +168,7 @@ npm test        # 类型检查 + node --test，用假 CLI 跑，不消耗模型�
 
 ## 许可证
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE)
 
 ---
 

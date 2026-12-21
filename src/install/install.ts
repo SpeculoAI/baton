@@ -35,24 +35,6 @@ type Host = {
 
 const HOSTS: Host[] = [
   {
-    id: "claude",
-    label: "Claude Code",
-    bins: ["claude"],
-    migrate: [
-      { args: ["plugin", "uninstall", OLD_ID], soft: true },
-      { args: ["plugin", "marketplace", "remove", OLD_MARKET], soft: true },
-    ],
-    install: [
-      { args: ["plugin", "marketplace", "add", REPO], soft: true },
-      { args: ["plugin", "install", PLUGIN_ID] },
-    ],
-    update: [
-      { args: ["plugin", "marketplace", "update", "speculoai"] },
-      { args: ["plugin", "update", PLUGIN_ID] },
-    ],
-    uninstall: [{ args: ["plugin", "uninstall", PLUGIN_ID] }],
-  },
-  {
     id: "codex",
     label: "Codex CLI",
     bins: ["codex"],
@@ -156,7 +138,11 @@ export function planInstall(input: {
   const hosts: PlannedHost[] = [];
   const missing: string[] = [];
   for (const id of ids) {
-    const host = hostFor(id);
+    const host = HOSTS.find((item) => item.id === id);
+    if (!host) {
+      missing.push(id);
+      continue;
+    }
     const bin = which(host.bins, env);
     if (!bin) {
       if (input.only?.length) throw new Error(`${id} not detected.`);

@@ -39,19 +39,8 @@ const argsOf = (
   opts?: { force?: boolean },
 ) => commandsFor(id, action, opts).map((step) => step.args);
 
-test("install / update / uninstall commands and specs are consistent for all five agents", () => {
+test("install / update / uninstall commands and specs are consistent for all four agents", () => {
   const id = "baton@speculoai";
-  assert.deepEqual(argsOf("claude", "install"), [
-    ["plugin", "uninstall", "baton@agent-plugin-agent"],
-    ["plugin", "marketplace", "remove", "agent-plugin-agent"],
-    ["plugin", "marketplace", "add", REPO],
-    ["plugin", "install", id],
-  ]);
-  assert.deepEqual(argsOf("claude", "update"), [
-    ["plugin", "marketplace", "update", "speculoai"],
-    ["plugin", "update", id],
-  ]);
-  assert.deepEqual(argsOf("claude", "uninstall"), [["plugin", "uninstall", id]]);
 
   assert.deepEqual(argsOf("codex", "install"), [
     ["plugin", "remove", "baton@agent-plugin-agent"],
@@ -94,7 +83,7 @@ test("--force uninstalls the current ID before installing", () => {
 });
 
 test("install migration steps are soft failures; the real install is not", () => {
-  const steps = commandsFor("claude", "install");
+  const steps = commandsFor("codex", "install");
   assert.equal(steps[0].soft, true);
   assert.equal(steps[1].soft, true);
   assert.equal(steps[2].soft, true);
@@ -104,25 +93,26 @@ test("install migration steps are soft failures; the real install is not", () =>
 test("--only with an unknown or undetected agent errors; update uses only the record by default", () => {
   const env = { PATH: "" };
   assert.throws(() => planInstall({ action: "install", only: ["nope"], env }), /unknown/i);
-  assert.throws(() => planInstall({ action: "install", only: ["claude"], env }), /not detected/i);
-  const update = planInstall({ action: "update", recorded: ["gemini", "claude"], env });
+  assert.throws(() => planInstall({ action: "install", only: ["claude"], env }), /unknown/i);
+  assert.throws(() => planInstall({ action: "install", only: ["codex"], env }), /not detected/i);
+  const update = planInstall({ action: "update", recorded: ["gemini", "codex", "claude"], env });
   assert.deepEqual(
     update.hosts.map((host) => host.id),
     [],
   );
-  assert.deepEqual(update.missing, ["gemini", "claude"]);
+  assert.deepEqual(update.missing, ["gemini", "codex", "claude"]);
 });
 
 test("--dry-run only lists commands, does not run them, and does not write installed.json", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const { dir, log } = bins(t, ["claude"]);
+  const { dir, log } = bins(t, ["codex"]);
   const env = { ...process.env, PATH: dir, BATON_HOME: home };
   const out = JSON.parse(
     (
       await exec(
         process.execPath,
-        [cli, "install", "--dry-run", "--only", "claude", "--skip-global"],
+        [cli, "install", "--dry-run", "--only", "codex", "--skip-global"],
         { env, timeout: 8000 },
       )
     ).stdout,
@@ -130,12 +120,12 @@ test("--dry-run only lists commands, does not run them, and does not write insta
   assert.equal(out.dry_run, true);
   assert.equal(out.global, undefined);
   assert.equal(out.note, undefined);
-  assert.equal(out.hosts[0].id, "claude");
+  assert.equal(out.hosts[0].id, "codex");
   assert.deepEqual(out.hosts[0].commands, [
-    ...argsOf("claude", "install"),
-    ...argsOf("claude", "update"),
+    ...argsOf("codex", "install"),
+    ...argsOf("codex", "update"),
   ]);
-  assert.equal(out.hosts[0].bin, path.join(dir, exe("claude")));
+  assert.equal(out.hosts[0].bin, path.join(dir, exe("codex")));
   assert.equal(fs.existsSync(log), false);
   assert.equal(fs.existsSync(path.join(home, "installed.json")), false);
 });
@@ -143,12 +133,12 @@ test("--dry-run only lists commands, does not run them, and does not write insta
 test("global install failure still continues; hard failure writes no record; soft failure does not block later agents", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  writeInstalled(["codex"], home);
-  const { dir } = bins(t, ["claude", "gemini"]);
+  writeInstalled(["agy"], home);
+  const { dir } = bins(t, ["codex", "gemini"]);
   const calls: string[] = [];
   const ran = await runInstall({
     action: "install",
-    only: ["claude", "gemini"],
+    only: ["codex", "gemini"],
     env: { PATH: dir },
     home,
     spawn(command, args) {
@@ -164,7 +154,7 @@ test("global install failure still continues; hard failure writes no record; sof
   assert.equal(ran.result.hosts[0].ok, false);
   assert.equal(ran.result.hosts[1].ok, true);
   assert.ok(calls.some((line) => line.startsWith("gemini ")));
-  assert.deepEqual(readInstalled(home), ["codex", "gemini"]);
+  assert.deepEqual(readInstalled(home), ["agy", "gemini"]);
 });
 
 test("install calls global npm and the agent, and writes the record on success", async (t) => {
@@ -199,9 +189,9 @@ test("install calls global npm and the agent, and writes the record on success",
 test("install updates and records an already-installed target", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const { dir } = bins(t, ["claude", "gemini"]);
+  const { dir } = bins(t, ["codex", "gemini"]);
   for (const [id, status] of [
-    ["claude", 0],
+    ["codex", 0],
     ["gemini", 1],
   ] as const) {
     const calls: string[][] = [];
@@ -213,7 +203,7 @@ test("install updates and records an already-installed target", async (t) => {
       home,
       spawn(_command, args) {
         calls.push(args);
-        return args[1] === "install"
+        return args[1] === "add" || args[1] === "install"
           ? { status, stdout: "Plugin is already installed." }
           : { status: 0 };
       },
@@ -222,34 +212,34 @@ test("install updates and records an already-installed target", async (t) => {
     assert.equal(ran.exitCode, 0);
     assert.deepEqual(ran.result.hosts, [{ id, ok: true, note: "already installed, updated" }]);
   }
-  assert.deepEqual(readInstalled(home), ["claude", "gemini"]);
+  assert.deepEqual(readInstalled(home), ["codex", "gemini"]);
 });
 
 test("a failed follow-up update fails install but preserves the host record", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const { dir } = bins(t, ["claude"]);
+  const { dir } = bins(t, ["codex"]);
   const calls: string[][] = [];
   const ran = await runInstall({
     action: "install",
-    only: ["claude"],
+    only: ["codex"],
     skipGlobal: true,
     env: { PATH: dir },
     home,
     spawn(_command, args) {
       calls.push(args);
-      if (args[1] === "install") return { status: 0, stdout: "Plugin is already installed." };
-      if (args[2] === "update") return { status: 1, stderr: "marketplace update failed" };
+      if (args[1] === "add") return { status: 0, stdout: "Plugin is already installed." };
+      if (args[2] === "upgrade") return { status: 1, stderr: "marketplace update failed" };
       return { status: 0 };
     },
   });
-  assert.deepEqual(calls, [...argsOf("claude", "install"), argsOf("claude", "update")[0]]);
+  assert.deepEqual(calls, [...argsOf("codex", "install"), argsOf("codex", "update")[0]]);
   assert.equal(ran.exitCode, 1);
   assert.deepEqual(ran.result.hosts, [
-    { id: "claude", ok: false, error: "marketplace update failed" },
+    { id: "codex", ok: false, error: "marketplace update failed" },
   ]);
   assert.equal(ran.result.note, undefined);
-  assert.deepEqual(readInstalled(home), ["claude"]);
+  assert.deepEqual(readInstalled(home), ["codex"]);
 });
 
 test("Codex refreshes after a silent install and Antigravity does not repeat install", async (t) => {
@@ -286,7 +276,7 @@ test("Codex refreshes after a silent install and Antigravity does not repeat ins
 });
 
 test("cancelling host selection does not run the install", async (t) => {
-  const { dir } = bins(t, ["claude"]);
+  const { dir } = bins(t, ["codex"]);
   const ran = await runInstall({
     action: "install",
     selectHosts: async () => null,
@@ -302,7 +292,7 @@ test("cancelling host selection does not run the install", async (t) => {
 test("update with no recorded hosts warns and still runs global npm", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const { dir } = bins(t, ["claude"]);
+  const { dir } = bins(t, ["codex"]);
   const calls: string[][] = [];
   const input = {
     action: "update" as const,
@@ -329,9 +319,9 @@ test("update with no recorded hosts warns and still runs global npm", async (t) 
 test("update of selected or recorded hosts includes a restart note without warnings", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const { dir } = bins(t, ["claude"]);
-  for (const only of [["claude"], undefined]) {
-    if (!only) writeInstalled(["claude"], home);
+  const { dir } = bins(t, ["codex"]);
+  for (const only of [["codex"], undefined]) {
+    if (!only) writeInstalled(["codex"], home);
     const ran = await runInstall({
       action: "update",
       only,
@@ -340,7 +330,7 @@ test("update of selected or recorded hosts includes a restart note without warni
       home,
       spawn: () => ({ status: 0 }),
     });
-    assert.deepEqual(ran.result.hosts, [{ id: "claude", ok: true }]);
+    assert.deepEqual(ran.result.hosts, [{ id: "codex", ok: true }]);
     assert.equal(ran.result.warnings, undefined);
     assert.equal(
       ran.result.note,
@@ -356,7 +346,7 @@ test("soft migrate failures stay quiet on stderr when the host still succeeds", 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fakeBin(
     dir,
-    "claude",
+    "codex",
     `if (process.argv.slice(2).join(" ").includes("agent-plugin-agent")) {
   process.stderr.write("Failed to uninstall old plugin\\n");
   process.exit(1);
@@ -380,7 +370,7 @@ test("soft migrate failures stay quiet on stderr when the host still succeeds", 
   });
   const ran = await runInstall({
     action: "install",
-    only: ["claude"],
+    only: ["codex"],
     skipGlobal: true,
     home,
     env: { PATH: dir },
@@ -393,7 +383,7 @@ test("soft migrate failures stay quiet on stderr when the host still succeeds", 
 test("selectHosts picks a subset; onProgress reports global and host phases", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const { dir } = bins(t, ["claude", "gemini"]);
+  const { dir } = bins(t, ["codex", "gemini"]);
   const events: string[] = [];
   const ran = await runInstall({
     action: "install",
@@ -401,7 +391,7 @@ test("selectHosts picks a subset; onProgress reports global and host phases", as
     home,
     env: { PATH: dir },
     selectHosts: async (detected) => {
-      assert.deepEqual(detected.map((host) => host.id).sort(), ["claude", "gemini"]);
+      assert.deepEqual(detected.map((host) => host.id).sort(), ["codex", "gemini"]);
       return ["gemini"];
     },
     onProgress: (event) => {
@@ -536,7 +526,7 @@ test("rulesync install keeps recorded hosts and honors --sync-command and --skip
     action: "install",
     channel: "rulesync",
     rulesyncDir: dir,
-    syncCommand: "rulesync install && rulesync generate --target claude",
+    syncCommand: "rulesync install && rulesync generate --target codexcli",
     skipGlobal: true,
     home,
     env: { PATH: home },
@@ -546,10 +536,13 @@ test("rulesync install keeps recorded hosts and honors --sync-command and --skip
     },
   });
   assert.equal(ran.exitCode, 0);
-  assert.deepEqual(calls, ["rulesync install && rulesync generate --target claude"]);
+  assert.deepEqual(calls, ["rulesync install && rulesync generate --target codexcli"]);
   assert.deepEqual(JSON.parse(fs.readFileSync(installed, "utf8")), {
     hosts: ["codex"],
-    rulesync_source: { dir, sync_command: "rulesync install && rulesync generate --target claude" },
+    rulesync_source: {
+      dir,
+      sync_command: "rulesync install && rulesync generate --target codexcli",
+    },
   });
 });
 
@@ -661,9 +654,9 @@ test("writeInstalled keeps an existing rulesync_source", (t) => {
     path.join(home, "installed.json"),
     `${JSON.stringify({ hosts: ["codex"], rulesync_source: record })}\n`,
   );
-  writeInstalled(["claude"], home);
+  writeInstalled(["agy"], home);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, "installed.json"), "utf8")), {
-    hosts: ["claude"],
+    hosts: ["agy"],
     rulesync_source: record,
   });
 });
@@ -675,7 +668,7 @@ test("hasInstallRecord is true for plugin hosts or a rulesync source", (t) => {
   assert.equal(hasInstallRecord(home), false);
   const rows: { name: string; body: unknown; want: boolean }[] = [
     { name: "empty hosts", body: { hosts: [] }, want: false },
-    { name: "已有插件宿主记录", body: { hosts: ["claude"] }, want: true },
+    { name: "已有插件宿主记录", body: { hosts: ["codex"] }, want: true },
     {
       name: "rulesync_source",
       body: { hosts: [], rulesync_source: { dir: "/r", sync_command: "s" } },
@@ -766,7 +759,7 @@ test("CLI rulesync dry-run prints the ref plan and rejects a missing directory",
 });
 
 test("summarizeResult reports rulesync sync and counts ref plus sync in a dry run", () => {
-  const hosts = [{ id: "claude", ok: true }];
+  const hosts = [{ id: "codex", ok: true }];
   assert.equal(
     summarizeResult({
       action: "install",
@@ -822,8 +815,8 @@ function assertCleanup(warnings: string[] | undefined, dir: string) {
 test("rulesync install uninstalls recorded plugins and reports hosts that have no binary", async (t) => {
   const { home, dir, file, installed } = rulesyncDirs(t);
   fs.writeFileSync(file, globalConfig);
-  writeInstalled(["claude", "codex"], home);
-  const { dir: binDir } = bins(t, ["claude"]);
+  writeInstalled(["agy", "codex"], home);
+  const { dir: binDir } = bins(t, ["agy"]);
   const calls: { command: string; args: string[] }[] = [];
   const ran = await runInstall({
     action: "install",
@@ -840,10 +833,10 @@ test("rulesync install uninstalls recorded plugins and reports hosts that have n
   assert.equal(ran.exitCode, 0);
   assert.deepEqual(
     calls.map((call) => call.command),
-    [DEFAULT_SYNC, path.join(binDir, exe("claude"))],
+    [DEFAULT_SYNC, path.join(binDir, exe("agy"))],
   );
-  assert.deepEqual(calls[1]?.args, commandsFor("claude", "uninstall")[0]?.args);
-  assert.deepEqual(ran.result.hosts, [{ id: "claude", ok: true }]);
+  assert.deepEqual(calls[1]?.args, commandsFor("agy", "uninstall")[0]?.args);
+  assert.deepEqual(ran.result.hosts, [{ id: "agy", ok: true }]);
   assert.deepEqual(ran.result.missing, ["codex"]);
   assert.deepEqual(JSON.parse(fs.readFileSync(installed, "utf8")), {
     hosts: ["codex"],
@@ -854,8 +847,8 @@ test("rulesync install uninstalls recorded plugins and reports hosts that have n
 test("rulesync sync failure does not uninstall recorded plugins", async (t) => {
   const { home, dir, file, installed } = rulesyncDirs(t);
   fs.writeFileSync(file, globalConfig);
-  writeInstalled(["claude"], home);
-  const { dir: binDir } = bins(t, ["claude"]);
+  writeInstalled(["agy"], home);
+  const { dir: binDir } = bins(t, ["agy"]);
   const calls: string[] = [];
   const ran = await runInstall({
     action: "install",
@@ -872,14 +865,14 @@ test("rulesync sync failure does not uninstall recorded plugins", async (t) => {
   assert.equal(ran.exitCode, 1);
   assert.deepEqual(calls, [DEFAULT_SYNC]);
   assert.equal(ran.result.rulesync_source?.ok, false);
-  assert.deepEqual(JSON.parse(fs.readFileSync(installed, "utf8")), { hosts: ["claude"] });
+  assert.deepEqual(JSON.parse(fs.readFileSync(installed, "utf8")), { hosts: ["agy"] });
 });
 
 test("a failed plugin uninstall still records rulesync_source and keeps that host", async (t) => {
   const { home, dir, file, installed } = rulesyncDirs(t);
   fs.writeFileSync(file, globalConfig);
-  writeInstalled(["claude"], home);
-  const { dir: binDir } = bins(t, ["claude"]);
+  writeInstalled(["agy"], home);
+  const { dir: binDir } = bins(t, ["agy"]);
   const ran = await runInstall({
     action: "install",
     channel: "rulesync",
@@ -896,7 +889,7 @@ test("a failed plugin uninstall still records rulesync_source and keeps that hos
   assert.equal(ran.result.hosts[0]?.ok, false);
   assert.match(ran.result.hosts[0]?.error ?? "", /uninstall failed/);
   assert.deepEqual(JSON.parse(fs.readFileSync(installed, "utf8")), {
-    hosts: ["claude"],
+    hosts: ["agy"],
     rulesync_source: { dir, sync_command: DEFAULT_SYNC },
   });
 });
@@ -907,7 +900,7 @@ test("rulesync install warns when a detected host is outside targets", async (t)
     globalConfig.replace('"targets": ["cursor",],', `"targets": ${targets},`);
   fs.writeFileSync(file, withTargets('["cursor"]'));
   writeInstalled(["agy"], home);
-  const { dir: binDir } = bins(t, ["claude", "gemini"]);
+  const { dir: binDir } = bins(t, ["codex", "gemini"]);
   const env = { PATH: binDir };
   const ran = await runInstall({
     action: "install",
@@ -921,7 +914,7 @@ test("rulesync install warns when a detected host is outside targets", async (t)
   assert.equal(ran.exitCode, 0);
   assert.deepEqual(ran.result.missing, ["agy"]);
   const warnings = ran.result.warnings ?? [];
-  assert.ok(warnings.some((line) => line.includes("claude") && line.includes("claudecode")));
+  assert.ok(warnings.some((line) => line.includes("codex") && line.includes("codexcli")));
   assert.ok(
     warnings.some((line) => line.includes("gemini") && line.includes("no rulesync target")),
   );
@@ -936,11 +929,11 @@ test("rulesync install warns when a detected host is outside targets", async (t)
     spawn: () => ({ status: 0 }),
   });
   assert.equal(
-    (star.result.warnings ?? []).some((line) => line.includes("claude")),
+    (star.result.warnings ?? []).some((line) => line.includes("codex")),
     false,
   );
   assert.ok((star.result.warnings ?? []).some((line) => line.includes("gemini")));
-  fs.writeFileSync(file, withTargets('{ "claudecode": ["*"] }'));
+  fs.writeFileSync(file, withTargets('{ "codexcli": ["*"] }'));
   const keyed = await runInstall({
     action: "install",
     channel: "rulesync",
@@ -951,7 +944,7 @@ test("rulesync install warns when a detected host is outside targets", async (t)
     spawn: () => ({ status: 0 }),
   });
   assert.equal(
-    (keyed.result.warnings ?? []).some((line) => line.includes("claude")),
+    (keyed.result.warnings ?? []).some((line) => line.includes("codex")),
     false,
   );
   assert.ok((keyed.result.warnings ?? []).some((line) => line.includes("gemini")));
@@ -1063,14 +1056,14 @@ test("rulesync channel rejects --only", async (t) => {
   const message =
     /--only is not available on the rulesync channel; it syncs every target at once\./;
   await assert.rejects(
-    () => runInstall({ action: "install", only: ["claude"], home, spawn }),
+    () => runInstall({ action: "install", only: ["codex"], home, spawn }),
     message,
   );
   await assert.rejects(
     () =>
       runInstall({
         action: "update",
-        only: ["claude"],
+        only: ["codex"],
         channel: "rulesync",
         rulesyncDir: dir,
         home,
@@ -1141,7 +1134,7 @@ test("install without --via follows a recorded rulesync source", async (t) => {
     env: { PATH: home },
     selectHosts: async () => {
       asked = true;
-      return ["claude"];
+      return ["codex"];
     },
     spawn(command) {
       calls.push(command);
@@ -1180,11 +1173,11 @@ test("install without --via follows a recorded rulesync source", async (t) => {
 test("install without a record stays on the plugin channel", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "baton-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const { dir } = bins(t, ["claude"]);
+  const { dir } = bins(t, ["agy"]);
   const calls: string[][] = [];
   const ran = await runInstall({
     action: "install",
-    only: ["claude"],
+    only: ["agy"],
     skipGlobal: true,
     home,
     env: { PATH: dir },
@@ -1194,7 +1187,7 @@ test("install without a record stays on the plugin channel", async (t) => {
     },
   });
   assert.equal(ran.result.channel, "plugin");
-  assert.deepEqual(calls, argsOf("claude", "install"));
+  assert.deepEqual(calls, argsOf("agy", "install"));
 });
 
 test("CLI install without --via follows a recorded rulesync source", async (t) => {
@@ -1222,11 +1215,11 @@ test("install --via plugin drops rulesync_source after every host succeeds", asy
   fs.writeFileSync(file, globalConfig);
   const before = fs.readFileSync(file, "utf8");
   recordSource(home, dir);
-  const { dir: binDir } = bins(t, ["claude"]);
+  const { dir: binDir } = bins(t, ["agy"]);
   const ran = await runInstall({
     action: "install",
     channel: "plugin",
-    only: ["claude"],
+    only: ["agy"],
     skipGlobal: true,
     home,
     env: { PATH: binDir },
@@ -1234,7 +1227,7 @@ test("install --via plugin drops rulesync_source after every host succeeds", asy
   });
   assert.equal(ran.exitCode, 0);
   assertCleanup(ran.result.warnings, dir);
-  assert.deepEqual(JSON.parse(fs.readFileSync(installed, "utf8")), { hosts: ["claude"] });
+  assert.deepEqual(JSON.parse(fs.readFileSync(installed, "utf8")), { hosts: ["agy"] });
   assert.equal(fs.readFileSync(file, "utf8"), before);
 });
 
@@ -1265,11 +1258,11 @@ test("install --via plugin keeps rulesync_source when a host fails", async (t) =
   fs.writeFileSync(file, globalConfig);
   const before = fs.readFileSync(file, "utf8");
   recordSource(home, dir, ["codex"]);
-  const { dir: binDir } = bins(t, ["claude"]);
+  const { dir: binDir } = bins(t, ["agy"]);
   const ran = await runInstall({
     action: "install",
     channel: "plugin",
-    only: ["claude"],
+    only: ["agy"],
     skipGlobal: true,
     home,
     env: { PATH: binDir },
@@ -1288,8 +1281,8 @@ test("uninstall drops rulesync_source without editing rulesync.jsonc", async (t)
   const { home, dir, file, installed } = rulesyncDirs(t);
   fs.writeFileSync(file, globalConfig);
   const before = fs.readFileSync(file, "utf8");
-  recordSource(home, dir, ["claude"]);
-  const { dir: binDir } = bins(t, ["claude"]);
+  recordSource(home, dir, ["agy"]);
+  const { dir: binDir } = bins(t, ["agy"]);
   const calls: string[][] = [];
   const ran = await runInstall({
     action: "uninstall",
@@ -1301,7 +1294,7 @@ test("uninstall drops rulesync_source without editing rulesync.jsonc", async (t)
     },
   });
   assert.equal(ran.exitCode, 0);
-  assert.deepEqual(calls, argsOf("claude", "uninstall"));
+  assert.deepEqual(calls, argsOf("agy", "uninstall"));
   assertCleanup(ran.result.warnings, dir);
   assert.deepEqual(JSON.parse(fs.readFileSync(installed, "utf8")), { hosts: [] });
   assert.equal(fs.readFileSync(file, "utf8"), before);

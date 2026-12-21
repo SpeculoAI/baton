@@ -66,10 +66,10 @@ export const cursor: Adapter = {
     readonly: { support: "supported", resolve: () => "agent-enforced" },
     usage: { support: "supported", cumulative: false, normalize: normalizeUsage },
     modelDiscovery: { support: "supported", source: "stream", read: modelFrom },
-    // Verified 2026-11-21: AGENTS.md, CLAUDE.md, .cursor/rules/*.mdc, .cursorrules. --approve-mcps defaults false.
+    // Verified 2026-11-21: AGENTS.md, .cursor/rules/*.mdc, .cursorrules. --approve-mcps defaults false.
     rules: {
       support: "supported",
-      files: ["AGENTS.md", "CLAUDE.md", ".cursor/rules", ".cursorrules"],
+      files: ["AGENTS.md", ".cursor/rules", ".cursorrules"],
       rulesyncTarget: "cursor",
       importSource: { label: ".cursor/rules", files: [".cursor/rules", ".cursorrules"] },
       gates: {
@@ -89,7 +89,7 @@ export const cursor: Adapter = {
     const modelArg = model?.trim() || undefined;
     if (modelArg) args.push("--model", modelArg);
     if (sessionId) args.push("--resume", sessionId);
-    // Prompt on stdin, not argv (see claude.ts).
+    // Prompt on stdin, not argv (keeps multi-line prompts safe across shells).
     return { command: bin, args, stdin: prompt, ...(modelArg ? { modelArg } : {}) };
   },
   sessionIdFrom(line) {

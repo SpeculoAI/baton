@@ -78,7 +78,7 @@ Tools hint: If you have codegraph available, prefer it over repeated grep.
 
 1. `baton agents`; use only installed targets.
 2. Build the graph of bounded jobs (prompt, files, edges). Pick a target per job and say why in one sentence.
-3. `baton start` every job whose dependencies are satisfied and whose paths do not overlap another live job. Use the [Handoff brief](#handoff-brief) template for its prompt and follow the independent review exception. Pass the job’s declared paths as repeated `--scope <glob>` (same data as the plan). Optional `--scope-on-violation warn|fail` (default `warn`). Review-only jobs: `--mode readonly`. When the project has an existing acceptance command (typecheck, unit tests), pass it as `--check "<cmd>"` so Baton runs it after each successful turn. For Cursor, Codex, Claude, Agy or Kimi, pass `--model <id>` when the user names a model or the job needs a specific one. Cursor and Kimi reject `--effort`. Default max 3 running at once; ask before going higher.
+3. `baton start` every job whose dependencies are satisfied and whose paths do not overlap another live job. Use the [Handoff brief](#handoff-brief) template for its prompt and follow the independent review exception. Pass the job’s declared paths as repeated `--scope <glob>` (same data as the plan). Optional `--scope-on-violation warn|fail` (default `warn`). Review-only jobs: `--mode readonly`. When the project has an existing acceptance command (typecheck, unit tests), pass it as `--check "<cmd>"` so Baton runs it after each successful turn. For Cursor, Codex, Agy or Kimi, pass `--model <id>` when the user names a model or the job needs a specific one. Cursor and Kimi reject `--effort`. Default max 3 running at once; ask before going higher.
 4. Wait on all live jobs at once. If the host can run a background shell and wake this session when it exits, start once and end the current turn:
    ```
    baton wait <id1> <id2> <id3> --until-done
@@ -109,7 +109,7 @@ Tell the user they can watch any job with `baton tail -f <id>` and list them wit
 
 ## Notify the host
 
-After each job reaches a review conclusion (`verified pass`, `acceptance failed` including fail-at-cap, `unverified`, or `cancelled`), push a short note to the main session without waiting for a reply, if the host has a channel for that (for example `SendMessage(to: "main", ...)` in Claude Code or Cursor). Otherwise keep the notes for the final summary. Transport `success` alone is only **execution complete** — not a note conclusion. Each note: job, conclusion (`verified pass` / `acceptance failed` / `unverified` / `cancelled`), changed files, check results, leftover risks. Never upgrade a worker self-report or transport `success` into `verified pass` without an independent check.
+After each job reaches a review conclusion (`verified pass`, `acceptance failed` including fail-at-cap, `unverified`, or `cancelled`), push a short note to the main session without waiting for a reply, if the host has a channel for that (for example `SendMessage(to: "main", ...)` in Cursor). Otherwise keep the notes for the final summary. Transport `success` alone is only **execution complete** — not a note conclusion. Each note: job, conclusion (`verified pass` / `acceptance failed` / `unverified` / `cancelled`), changed files, check results, leftover risks. Never upgrade a worker self-report or transport `success` into `verified pass` without an independent check.
 
 ## Stop and ask the host
 
@@ -174,7 +174,7 @@ Rules:
 - Do not delegate to the CLI vendor this host session already is
 - Max 3 jobs running at once unless the host approves more
 - Use --effort low for mechanical subtasks; raise --idle-timeout for slow, silent models
-- For Cursor, Codex, Claude, Agy or Kimi, pass --model <id> when the user names a model or the job needs a specific one; never pass --effort to Cursor or Kimi (each rejects it) — for Cursor, pick a tier-specific id from `cursor-agent --list-models` instead
+- For Cursor, Codex, Agy or Kimi, pass --model <id> when the user names a model or the job needs a specific one; never pass --effort to Cursor or Kimi (each rejects it) — for Cursor, pick a tier-specific id from `cursor-agent --list-models` instead
 - Prefer `start --isolate` per write job; review with `baton diff --stat`; `baton apply --remove` only with the user's consent; on `dirty_worktree` ask before `--allow-dirty`
 - Path-disjoint ready jobs may run in parallel; overlapping paths stay serialized; pass declared paths as `--scope`
 - Review-only jobs: `--mode readonly`
@@ -192,7 +192,7 @@ Rules:
 ## Picking a vendor
 
 - User named a target: honor it
-- Otherwise implementation/debug defaults to `codex`; if the host is already Codex, `claude`
+- Otherwise implementation/debug defaults to `codex`; if the host is already Codex, pick another installed target from `baton agents` or ask the user
 - Long-context reading may use `agy`; local edits may use `cursor`
 - `not_installed`, or `not_authenticated` without a session: try the next vendor
 

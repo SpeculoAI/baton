@@ -157,10 +157,10 @@ test("resolveAdapterOptions follows supported, degraded, and unsupported for eve
 
 test("targetsSupporting lists only adapters whose domain is supported", () => {
   assert.deepEqual(targetsSupporting("model"), [...ADAPTER_IDS]);
-  assert.deepEqual(targetsSupporting("effort"), ["codex", "claude", "agy"]);
-  assert.deepEqual(targetsSupporting("readonly"), ["codex", "claude", "cursor", "agy"]);
-  assert.deepEqual(targetsSupporting("usage"), ["codex", "claude", "cursor", "agy"]);
-  assert.deepEqual(targetsSupporting("modelDiscovery"), ["codex", "claude", "cursor", "kimi"]);
+  assert.deepEqual(targetsSupporting("effort"), ["codex", "agy"]);
+  assert.deepEqual(targetsSupporting("readonly"), ["codex", "cursor", "agy"]);
+  assert.deepEqual(targetsSupporting("usage"), ["codex", "cursor", "agy"]);
+  assert.deepEqual(targetsSupporting("modelDiscovery"), ["codex", "cursor", "kimi"]);
   assert.deepEqual(targetsSupporting("rules"), [...ADAPTER_IDS]);
 });
 

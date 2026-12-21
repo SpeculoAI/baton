@@ -14,10 +14,9 @@ const pkg = read("package.json");
 const entries: Array<[string, (json: ManifestDoc) => ManifestEntry | undefined]> = [
   ["plugin.json", (j) => j],
   ["gemini-extension.json", (j) => j],
-  [".claude-plugin/plugin.json", (j) => j],
-  [".claude-plugin/marketplace.json", (j) => j.plugins?.find((p) => p.name === "baton")],
   [".codex-plugin/plugin.json", (j) => j],
   [".cursor-plugin/plugin.json", (j) => j],
+  [".cursor-plugin/marketplace.json", (j) => j.plugins?.find((p) => p.name === "baton")],
   [".agents/plugins/marketplace.json", (j) => j.plugins?.find((p) => p.name === "baton")],
 ];
 
@@ -31,10 +30,10 @@ test("every manifest repeats package.json version and description", () => {
     if (entry.description !== pkg.description)
       stale.push(`${file}: description differs from package.json`);
   }
-  const market = read(".claude-plugin/marketplace.json");
+  const market = read(".cursor-plugin/marketplace.json");
   if (market.metadata?.version && market.metadata.version !== pkg.version) {
     stale.push(
-      `.claude-plugin/marketplace.json: metadata.version ${market.metadata.version} != ${pkg.version}`,
+      `.cursor-plugin/marketplace.json: metadata.version ${market.metadata.version} != ${pkg.version}`,
     );
   }
   assert.deepEqual(stale, [], `Stale manifests:\n${stale.join("\n")}`);

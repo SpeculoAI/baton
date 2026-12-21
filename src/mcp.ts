@@ -102,7 +102,7 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
         prompt: z.string(),
         files: FILES_SCHEMA,
         reasoning_effort: EffortSchema.optional().describe(
-          `Reasoning effort (${effortTargets}; ultra maps to max on claude and agy).`,
+          `Reasoning effort (${effortTargets}; ultra maps to max on agy).`,
         ),
         model: z
           .string()
@@ -308,7 +308,7 @@ export function createServer(options: { packageJsonPath?: string | URL } = {}): 
             `Override the model for future turns (${modelTargets}). Pass an empty string to clear it.`,
           ),
         reasoning_effort: ReplyEffortSchema.optional().describe(
-          `Override reasoning effort for future turns (${effortTargets}; ultra maps to max on claude and agy). Pass an empty string to clear it.`,
+          `Override reasoning effort for future turns (${effortTargets}; ultra maps to max on agy). Pass an empty string to clear it.`,
         ),
       },
     },

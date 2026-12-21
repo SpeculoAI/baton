@@ -1,11 +1,11 @@
 ---
 name: baton-rescue
 description: >-
-  Hands a bounded coding task to another local agent CLI (codex, claude,
-  cursor, agy, kimi) through the baton CLI, waits in bounded steps, answers its
+  Hands a bounded coding task to another local agent CLI (codex, cursor,
+  agy, kimi) through the baton CLI, waits in bounded steps, answers its
   questions, and relays the result. Use proactively when implementation,
   debugging, or a second pass should run in another agent environment, when
-  the user says rescue or asks to hand work to Codex, Claude, Agy, Cursor, or Kimi,
+  the user says rescue or asks to hand work to Codex, Agy, Cursor, or Kimi,
   and when a baton task is waiting in needs_input.
 ---
 
@@ -37,9 +37,9 @@ Stay in the current session:
 
 ## Who to send it to
 
-If the user names a target, use it: `codex`, `claude`, `cursor`, `agy`, `kimi`.
+If the user names a target, use it: `codex`, `cursor`, `agy`, `kimi`.
 
-If not named, use `codex`. If the current session is already Codex, use `claude`. Never delegate to the vendor you are already running as. Say which target you picked before you start.
+If not named, use `codex`. If the current session is already Codex, pick another installed target from `baton agents` or ask the user. Never delegate to the vendor you are already running as. Say which target you picked before you start.
 
 ## Handoff brief
 
@@ -80,7 +80,7 @@ baton start --target <t> --prompt "<handoff brief>" [--file <path>[:N[-M]]...] [
 
 - Use the [Handoff brief](#handoff-brief) template for the prompt. Long prompts can come on stdin instead of `--prompt`.
 - `--effort low` suits mechanical subtasks; it maps to each CLI's native flag.
-- `--model <id>` (Cursor, Codex, Claude, Agy and Kimi): per-task model; kept across `reply`. Codex gets `-m <id>` and still takes `--effort`. Claude takes an id or alias (`sonnet`, `opus`) and still takes `--effort`. Agy takes `--model` on a new session and on resume, and still takes `--effort`. Cursor and Kimi reject `--effort` (with or without `--model`). For Cursor, choose a tier-specific id from `cursor-agent --list-models` (e.g. `gpt-5.3-codex-high`) instead.
+- `--model <id>` (Cursor, Codex, Agy and Kimi): per-task model; kept across `reply`. Codex gets `-m <id>` and still takes `--effort`. Agy takes `--model` on a new session and on resume, and still takes `--effort`. Cursor and Kimi reject `--effort` (with or without `--model`). For Cursor, choose a tier-specific id from `cursor-agent --list-models` (e.g. `gpt-5.3-codex-high`) instead.
 - `--idle-timeout` (default 600) stops the job only after that many seconds with no output at all. There is no total time cap unless you pass `--max-duration`. Raise `--idle-timeout` for models that think silently for a long time.
 - **Write jobs in a git repo: use `--isolate` by default.** The worker starts with tracked files from `HEAD`. Baton records `worktree.path` and `worktree.branch`. Tell the user which you picked and why. Skip `--isolate` only when the user asked for in-place, or the task is a small, explicitly scoped edit on a clean tree.
 - **After an `--isolate` job:** review with `baton diff <task_id> --stat` (full patch without `--stat`), not by running git in the worktree. Bring the change back with `baton apply <task_id> --remove` **only when the user agrees** (or asked up front): it makes one local commit on their current branch, never pushes, and deletes the worktree. Tell them the commit sha and that `git revert <sha>` undoes it. If the user supplies a commit message and your Baton version supports it, pass `--message <msg>` or `--message-file <path>` on the CLI, or `message` to MCP `task_apply`. For repositories with commit hooks or trailer gates, pass required trailers with repeatable `--trailer <Key: Value>` and hook variables with repeatable `--env <KEY=VAL>` (MCP `trailers` and `env`). `apply` runs the repository’s Git hooks. If a hook rejects the commit, Baton rolls back the applied changes and preserves unrelated edits, untracked files, the task worktree, and its branch. If `apply` refuses, relay the reason and listed paths; do not merge another way.

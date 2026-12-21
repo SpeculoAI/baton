@@ -164,7 +164,7 @@ test("stats filters by cwd, worktree source, target, and creation date without r
   seedTask(s, "codex", { created_at: old });
   const worktree = path.join(s.home, "isolated");
   fs.mkdirSync(worktree);
-  seedTask(s, "claude", {
+  seedTask(s, "kimi", {
     cwd: worktree,
     worktree: { path: worktree, branch: "test", source_cwd: s.cwd, gitignore_updated: false },
   });
@@ -181,13 +181,13 @@ test("stats filters by cwd, worktree source, target, and creation date without r
       Object.entries(targets).map(([target, group]) => [target, group.tasks]),
     );
   }
-  assert.deepEqual(await counts(), { codex: 2, claude: 1 });
-  assert.deepEqual(await counts("--all"), { codex: 2, claude: 1, cursor: 1 });
+  assert.deepEqual(await counts(), { codex: 2, kimi: 1 });
+  assert.deepEqual(await counts("--all"), { codex: 2, kimi: 1, cursor: 1 });
   assert.deepEqual(await counts("--target", "codex"), { codex: 2 });
   assert.deepEqual(await counts("--target", "cursor"), {});
   assert.deepEqual(await counts("--all", "--target", "cursor"), { cursor: 1 });
-  assert.deepEqual(await counts("--since", since), { codex: 1, claude: 1 });
-  assert.deepEqual(await counts("--since", "3d"), { codex: 1, claude: 1 });
+  assert.deepEqual(await counts("--since", since), { codex: 1, kimi: 1 });
+  assert.deepEqual(await counts("--since", "3d"), { codex: 1, kimi: 1 });
   assert.deepEqual(fs.readFileSync(path.join(s.dir(orphan), "meta.json")), before);
   assert.deepEqual(s.events(orphan), []);
 });

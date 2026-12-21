@@ -1,4 +1,4 @@
-export const ADAPTER_IDS = ["codex", "claude", "cursor", "agy", "kimi"] as const;
+export const ADAPTER_IDS = ["codex", "cursor", "agy", "kimi"] as const;
 export type Target = (typeof ADAPTER_IDS)[number];
 export type Effort = "low" | "medium" | "high" | "xhigh" | "ultra";
 export type TaskStatus =
@@ -33,8 +33,6 @@ export type RulesMode = "check" | "pointer" | "off";
 export type RuleSupport = {
   /** Rule paths relative to a directory level, e.g. "AGENTS.md", ".cursor/rules". */
   files: string[];
-  /** Files read only when none of `unless` exists at the same level (Claude's AGENTS.md rule). */
-  conditional?: { file: string; unless: string[] }[];
   /** rulesync target id; omit when rulesync has no matching target. */
   rulesyncTarget?: string;
   /** Files `rulesync import` can read for this target. */

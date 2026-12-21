@@ -60,7 +60,7 @@ for (const action of ["install", "update"] as const) {
 
   test(`interactive CLI ${action} reports Worktrunk failure and preserves exit code`, (t) => {
     const { bin, env } = fixture(t);
-    fakeBin(bin, "claude");
+    fakeBin(bin, "codex");
     fakeBin(
       bin,
       process.platform === "win32" ? "pwsh" : "brew",
@@ -80,7 +80,7 @@ for (const action of ["install", "update"] as const) {
         cli,
         action,
         "--only",
-        "claude",
+        "codex",
         "--skip-global",
       ],
       {

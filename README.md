@@ -8,8 +8,8 @@
   <a href="https://github.com/SpeculoAI/baton/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/SpeculoAI/baton/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
   <a href="https://www.npmjs.com/package/@speculoai/baton"><img src="https://img.shields.io/npm/v/@speculoai/baton?style=flat-square&color=111111&label=npm" alt="npm"></a>
   <img src="https://img.shields.io/node/v/@speculoai/baton?style=flat-square&color=111111" alt="Node version">
-  <img src="https://img.shields.io/badge/hosts-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Cursor%20%C2%B7%20Antigravity%20%C2%B7%20Gemini-111111?style=flat-square" alt="Hosts">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/hosts-Codex%20%C2%B7%20Cursor%20%C2%B7%20Antigravity%20%C2%B7%20Gemini-111111?style=flat-square" alt="Hosts">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-111111?style=flat-square" alt="MITNC-1.0 license"></a>
 </p>
 
 <p align="center">
@@ -23,11 +23,11 @@
 
 ---
 
-You're working in Claude Code. Codex is installed on the same laptop, logged in, already paid for, and sitting idle. Baton lets the agent you're talking to hand a bounded coding task to that other agent, keep an eye on it, answer its questions, and bring the result back.
+You're working in Cursor. Codex is installed on the same laptop, logged in, already paid for, and sitting idle. Baton lets the agent you're talking to hand a bounded coding task to that other agent, keep an eye on it, answer its questions, and bring the result back.
 
 **Any agent as host, any agent as worker.** No API keys, no server, no cloud. Every agent uses its own login and subscription.
 
-Workers: `codex` (Codex CLI) · `claude` (Claude Code) · `cursor` (Cursor Agent CLI) · `agy` (Antigravity) · `kimi` (Kimi Code CLI).
+Workers: `codex` (Codex CLI) · `cursor` (Cursor Agent CLI) · `agy` (Antigravity) · `kimi` (Kimi Code CLI).
 
 ## Before / After
 
@@ -70,7 +70,7 @@ Check which workers Baton can see:
 baton agents
 ```
 
-`npm i -g @speculoai/baton` upgrades the CLI only. Use `baton update` or `npx @speculoai/baton@latest update` to update both the CLI and the recorded host plugins. Restart open agent sessions afterward to load the updated skills and MCP. An install with `--dry-run` lists update steps that may run. Flags (`--only`, `--force`, `--dry-run`), per-host manual installs, and MCP config for Claude Desktop, Windsurf, and Zed are covered in the [reference](docs/reference.md#installation).
+`npm i -g @speculoai/baton` upgrades the CLI only. Use `baton update` or `npx @speculoai/baton@latest update` to update both the CLI and the recorded host plugins. Restart open agent sessions afterward to load the updated skills and MCP. An install with `--dry-run` lists update steps that may run. Flags (`--only`, `--force`, `--dry-run`), per-host manual installs, and MCP config for Windsurf and Zed are covered in the [reference](docs/reference.md#installation).
 
 ## Use it
 
@@ -78,7 +78,7 @@ Just ask in plain language:
 
 ```text
 rescue this failing test to codex
-have claude review the diff, read-only
+have agy review the diff, read-only
 split the migration into three jobs and run them on codex and cursor
 ```
 
@@ -95,7 +95,7 @@ Want to see what the worker is doing? Run this in any terminal:
 baton tail -f <task_id>
 ```
 
-If no target is named, the task goes to `codex`, or to `claude` when you are already in Codex. Baton never delegates to the agent you are already using.
+If no target is named, the task goes to `codex`; when you are already in Codex, Baton picks another installed agent from `baton agents` or asks you to choose. Baton never delegates to the agent you are already using.
 
 ## What you get
 
@@ -123,7 +123,7 @@ Every command prints exactly one JSON object, so the host agent can read it reli
 ## How it works
 
 ```
-Host agent ──shell──> baton start ──spawns a detached supervisor──> worker CLI (codex / claude / ...)
+Host agent ──shell──> baton start ──spawns a detached supervisor──> worker CLI (codex / cursor / ...)
     │                     │ returns task_id at once                    │ streamed output → uniform events
     │                     ▼                                            │
     │             ~/.baton/tasks/<id>/  <──────── single writer ───────┘
@@ -168,7 +168,7 @@ Changes land through pull requests only; see [CONTRIBUTING](.github/CONTRIBUTING
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE)
 
 ---
 

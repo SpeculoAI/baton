@@ -405,7 +405,7 @@ test("Agy parseStderrLine extracts structured AGY_ERROR metadata and redacts sec
 });
 
 test("Adapters mark only terminal failures as terminal=true (codex warnings stay non-terminal)", () => {
-  const claude = getAdapter("claude")!;
+  const cursor = getAdapter("cursor")!;
   const codexWarn = codex.parseLine('{"type":"error","message":"Reconnecting... 1/5"}')?.[0];
   assert.equal(codexWarn?.type, "error");
   if (codexWarn?.type === "error") assert.equal(codexWarn.terminal, undefined);
@@ -421,109 +421,10 @@ test("Adapters mark only terminal failures as terminal=true (codex warnings stay
   )?.[0];
   assert.equal(codexFatal?.type === "error" && codexFatal.terminal, true);
 
-  const claudeFatal = claude.parseLine(
+  const cursorFatal = cursor.parseLine(
     '{"type":"result","is_error":true,"result":"api error"}',
   )?.[0];
-  assert.equal(claudeFatal?.type === "error" && claudeFatal.terminal, true);
-});
-
-test("claude real stream-json: hook/init/thinking/rate-limit emit no events; tools are paired; no raw kept", () => {
-  const claude = getAdapter("claude")!;
-  const lines = fixture("claude-2.1.323.stream.jsonl");
-  assert.equal(claude.sessionIdFrom(lines[0]), null);
-  assert.equal(claude.sessionIdFrom(lines[1]), "46c0d693-4fe0-4bcf-be41-33ebe2cc57fc");
-  for (const line of lines) assert.notEqual(claude.parseLine(line), null, line);
-  const events = lines.flatMap((line) => claude.parseLine(line) ?? []);
-  assert.deepEqual(
-    events.map((e) => e.type),
-    ["tool_call", "tool_result", "message", "usage"],
-  );
-  assert.deepEqual(events[0], { ...events[0], name: "Bash", detail: "cat a.txt" });
-  assert.deepEqual(events[1], { ...events[1], ok: true, detail: "hi" });
-  const failed = claude.parseLine(
-    JSON.stringify({
-      type: "result",
-      subtype: "error_during_execution",
-      is_error: true,
-      result: "boom",
-    }),
-  );
-  assert.deepEqual(
-    failed?.map((e) => e.type),
-    ["error"],
-  );
-  assert.deepEqual(
-    claude.build({ bin: "c", cwd: "/w", prompt: "p", sessionId: "s1", reasoningEffort: "ultra" })
-      .args,
-    [
-      "-p",
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--permission-mode",
-      "acceptEdits",
-      "--permission-prompts",
-      "none",
-      "--effort",
-      "max",
-      "--resume",
-      "s1",
-    ],
-  );
-  assert.equal(
-    claude.build({ bin: "c", cwd: "/w", prompt: "p", sessionId: null, reasoningEffort: null })
-      .stdin,
-    "p",
-  );
-});
-
-test("Claude usage fixture ignores duplicate assistant usage and keeps terminal reasoning", () => {
-  const claude = getAdapter("claude")!;
-  const lines = fixture("usage/claude.jsonl");
-  assert.equal(lines.map((line) => JSON.parse(line)).filter((row) => row.message?.usage).length, 2);
-  const events = lines.flatMap((line) => claude.parseLine(line) ?? []);
-  assert.deepEqual(
-    events.map(({ ts, turn, ...data }) => data),
-    [
-      {
-        type: "tool_call",
-        name: "Bash",
-        kind: "shell",
-        intent: "explore",
-        detail:
-          'grep -rl "buildPrompt" --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dist .',
-      },
-      {
-        type: "tool_call",
-        name: "Read",
-        kind: "read",
-        detail: "/Users/u/myself/baton/src/contract.ts",
-      },
-      {
-        type: "usage",
-        input: 179827,
-        cached_input: 88436,
-        output: 1213,
-        reasoning: 261,
-        raw: {
-          input_tokens: 4,
-          cache_creation_input_tokens: 91387,
-          cache_read_input_tokens: 88436,
-          output_tokens: 1213,
-        },
-      },
-    ],
-  );
-  assert.equal(cumulative(claude), false);
-  const result = JSON.parse(lines.at(-1)!);
-  result.usage.output_tokens_details.thinking_tokens = 0;
-  const failed = claude.parseLine(JSON.stringify({ ...result, is_error: true, result: "boom" }))!;
-  assert.deepEqual(
-    failed.map((event) => event.type),
-    ["error", "usage"],
-  );
-  assert.equal(failed[0].type === "error" && failed[0].text, "boom");
-  assert.equal(failed[1].type === "usage" && failed[1].reasoning, 0);
+  assert.equal(cursorFatal?.type === "error" && cursorFatal.terminal, true);
 });
 
 test("AGY usage fixture ignores step usage and preserves the result message", () => {
@@ -621,12 +522,8 @@ test("Kimi usage fixture classifies tools and preserves messages and results", (
   );
 });
 
-test("Claude, AGY and Kimi classify the untruncated shell command", () => {
+test("AGY and Kimi classify the untruncated shell command", () => {
   const command = "rg " + "x".repeat(220) + " && npm test";
-  const claude = {
-    type: "assistant",
-    message: { content: [{ type: "tool_use", name: "Bash", input: { command } }] },
-  };
   const agy = {
     event: "step_update",
     step_update: {
@@ -639,7 +536,7 @@ test("Claude, AGY and Kimi classify the untruncated shell command", () => {
     role: "assistant",
     tool_calls: [{ function: { name: "Bash", arguments: JSON.stringify({ command }) } }],
   };
-  for (const [target, line] of Object.entries({ claude, agy, kimi })) {
+  for (const [target, line] of Object.entries({ agy, kimi })) {
     const call = getAdapter(target)!.parseLine(JSON.stringify(line))?.[0];
     assert.ok(call?.type === "tool_call", target);
     assert.equal(call.detail.length, 200, target);
@@ -794,7 +691,7 @@ test("codex build preserves read-only sandbox on resume", () => {
   ]);
 });
 
-test("readonly mode: argv mapping for Claude, Cursor and AGY", () => {
+test("readonly mode: argv mapping for Cursor and AGY", () => {
   const input = {
     bin: "/b",
     cwd: "/w",
@@ -803,16 +700,6 @@ test("readonly mode: argv mapping for Claude, Cursor and AGY", () => {
     reasoningEffort: null as null,
     mode: "readonly" as const,
   };
-  assert.deepEqual(getAdapter("claude")!.build(input).args.slice(0, 8), [
-    "-p",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--permission-mode",
-    "plan",
-    "--permission-prompts",
-    "none",
-  ]);
   assert.deepEqual(getAdapter("cursor")!.build(input).args.slice(0, 7), [
     "--print",
     "--mode",
@@ -876,25 +763,23 @@ test(
 );
 
 test("adapter rules: coverage matrix and rulesyncTarget / gates", () => {
-  const claude = getAdapter("claude")!;
   const codexA = getAdapter("codex")!;
   const cursor = getAdapter("cursor")!;
   const agy = getAdapter("agy")!;
-  assert.equal(rulesOf(claude).rulesyncTarget, "claudecode");
+  const kimi = getAdapter("kimi")!;
   assert.equal(rulesOf(codexA).rulesyncTarget, "codexcli");
   assert.equal(rulesOf(cursor).rulesyncTarget, "cursor");
   assert.equal(rulesOf(agy).rulesyncTarget, "antigravity-cli");
+  assert.equal(rulesOf(kimi).rulesyncTarget, "kimi-code");
   assert.match(rulesOf(cursor).gates?.mcp ?? "", /--approve-mcps/);
   assert.match(rulesOf(codexA).gates?.mcp ?? "", /trust/i);
   assert.match(rulesOf(codexA).gates?.hooks ?? "", /hook/i);
-  assert.equal(rulesOf(claude).gates?.mcp, undefined);
 
-  assert.deepEqual(unseenRules(["CLAUDE.md"], rulesOf(codexA)), ["CLAUDE.md"]);
-  assert.deepEqual(unseenRules(["CLAUDE.md"], rulesOf(agy)), ["CLAUDE.md"]);
-  assert.deepEqual(unseenRules(["CLAUDE.md"], rulesOf(claude)), []);
-  assert.deepEqual(unseenRules(["CLAUDE.md"], rulesOf(cursor)), []);
-  assert.deepEqual(unseenRules(["AGENTS.md"], rulesOf(claude)), []);
-  assert.deepEqual(unseenRules(["AGENTS.md", "CLAUDE.md"], rulesOf(claude)), ["AGENTS.md"]);
+  assert.deepEqual(unseenRules([".cursorrules"], rulesOf(codexA)), [".cursorrules"]);
+  assert.deepEqual(unseenRules([".cursorrules"], rulesOf(agy)), [".cursorrules"]);
+  assert.deepEqual(unseenRules([".cursorrules"], rulesOf(cursor)), []);
+  assert.deepEqual(unseenRules(["GEMINI.md"], rulesOf(codexA)), ["GEMINI.md"]);
+  assert.deepEqual(unseenRules(["GEMINI.md"], rulesOf(agy)), []);
 });
 
 test("assertArgvSafe: argv prompts pass on POSIX and to a Windows .exe; a .cmd shim refuses newlines and cmd.exe metacharacters", () => {
@@ -1015,23 +900,9 @@ test("kimi 2.8.0 real stream-json: tool calls and results pair up, failed Bash i
   );
 });
 
-test("adapters extract effective models from streams (claude, cursor) and top-level codex config.toml", (t) => {
-  const claude = getAdapter("claude")!;
+test("adapters extract effective models from streams (cursor) and top-level codex config.toml", (t) => {
   const cursor = getAdapter("cursor")!;
   const codex = getAdapter("codex")!;
-
-  const claudeModels = fixture("claude-2.1.323.stream.jsonl")
-    .map((line) => streamModel(claude, line))
-    .filter(Boolean);
-  assert.equal(claudeModels.at(-1), "claude-opus-5-5");
-  assert.equal(streamModel(claude, "not json"), null);
-  assert.equal(
-    streamModel(
-      claude,
-      JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-5-5", content: [] } }),
-    ),
-    "claude-sonnet-5-5",
-  );
 
   const cursorModels = fixture("cursor-2026.11.11.stream.jsonl")
     .map((line) => streamModel(cursor, line))

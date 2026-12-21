@@ -46,4 +46,4 @@ Last reviewed: 2026-12-01 by @maintainer
 
 | ID | 规则 | 路径 | 理由 | 负责人 | 到期日 |
 |---|---|---|---|---|---|
-| E1 | `typescript/no-explicit-any` | `src/adapters/{agy,claude,cursor,kimi}.ts` | 存量 9 处流式 JSON 解析 `any`，留待 V2 边界校验与解析重构清零 | @maintainer | 2026-12-31 |
+| E1 | `typescript/no-explicit-any` | `src/adapters/{agy,cursor,kimi}.ts` | 存量 9 处流式 JSON 解析 `any`，留待 V2 边界校验与解析重构清零 | @maintainer | 2026-12-31 |
