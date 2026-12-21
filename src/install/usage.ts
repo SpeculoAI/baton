@@ -30,7 +30,7 @@ const INSTALL_OPTIONS = {
     type: "string",
     multiple: true,
     arg: "agent",
-    desc: "Only this agent: claude, codex, cursor, agy or gemini (repeatable)",
+    desc: "Only this agent: codex, cursor, agy or gemini (repeatable)",
   },
   force: { type: "boolean", desc: "Reinstall even when already installed" },
   "dry-run": { type: "boolean", desc: "Print the commands without running them" },
@@ -94,7 +94,7 @@ export const COMMANDS = {
       effort: {
         type: "string",
         arg: "low|medium|high|xhigh|ultra",
-        desc: `Reasoning effort for ${effortList} (ultra maps to max on claude and agy); kept across reply`,
+        desc: `Reasoning effort for ${effortList} (ultra maps to max on agy); kept across reply`,
       },
       model: {
         type: "string",
@@ -148,7 +148,7 @@ export const COMMANDS = {
     },
     examples: [
       'baton start --target codex --isolate --prompt "fix the failing test in test/a.test.ts"',
-      'baton start --target claude --mode readonly --scope "src/**" < task.md',
+      'baton start --target agy --mode readonly --scope "src/**" < task.md',
     ],
   },
   status: {
@@ -257,7 +257,7 @@ export const COMMANDS = {
       effort: {
         type: "string",
         arg: "low|medium|high|xhigh|ultra",
-        desc: `Override reasoning effort for future turns (${effortList}; ultra maps to max on claude and agy); pass an empty string to clear it`,
+        desc: `Override reasoning effort for future turns (${effortList}; ultra maps to max on agy); pass an empty string to clear it`,
       },
     },
     notes: [
@@ -303,7 +303,7 @@ export const COMMANDS = {
       source: {
         type: "string",
         arg: "agent",
-        desc: "Import existing rules from claudecode, codexcli or cursor",
+        desc: "Import existing rules from codexcli, cursor, antigravity-cli or kimi-code",
       },
       template: { type: "boolean", desc: "Start from baton's template instead of importing" },
       targets: {

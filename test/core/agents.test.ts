@@ -7,7 +7,7 @@ test("agents() includes a capability summary for every target", () => {
   const list = agents({ PATH: "" });
   assert.deepEqual(
     list.map((agent) => agent.id),
-    ["codex", "claude", "cursor", "agy", "kimi"],
+    ["codex", "cursor", "agy", "kimi"],
   );
   const byId = Object.fromEntries(list.map((agent) => [agent.id, agent]));
   for (const agent of list) {
@@ -26,5 +26,5 @@ test("agents() includes a capability summary for every target", () => {
   assert.equal(byId.codex?.capabilities.readonly, "os-sandbox");
   assert.equal(byId.codex?.capabilities.effort, true);
   assert.equal(byId.agy?.capabilities.model, true);
-  assert.equal(byId.claude?.capabilities.usage, true);
+  assert.equal(byId.cursor?.capabilities.usage, true);
 });

@@ -55,7 +55,7 @@ export const kimi: Adapter = {
     },
     usage: { support: "unsupported", reason: "kimi stream-json output has no usage" },
     modelDiscovery: { support: "supported", source: "config", read: readKimiDefaultModel },
-    // Verified 2026-11-26: AGENTS.md and .kimi-code/AGENTS.md at every level from the git root to cwd; CLAUDE.md is not read.
+    // Verified 2026-11-26: AGENTS.md and .kimi-code/AGENTS.md at every level from the git root to cwd.
     rules: {
       support: "supported",
       files: ["AGENTS.md", ".kimi-code/AGENTS.md"],

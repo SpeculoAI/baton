@@ -284,7 +284,7 @@ const globalRows: { name: string; body: string | null; want: GlobalConfigResult 
   {
     name: "default targets",
     body: `{ "global": true, }`,
-    want: { global: true, targets: ["claudecode", "codexcli", "opencode"] },
+    want: { global: true, targets: ["codexcli", "opencode"] },
   },
   {
     name: "comments and trailing comma",

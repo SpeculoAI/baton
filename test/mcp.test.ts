@@ -190,7 +190,7 @@ test("MCP delegate_task accepts rules=check and surfaces meta.rules", async (t) 
   const s = sandbox(t);
   const client = await connect(s.env);
   t.after(() => client.close());
-  fs.writeFileSync(path.join(s.cwd, "CLAUDE.md"), "# rules\n");
+  fs.writeFileSync(path.join(s.cwd, ".cursorrules"), "# rules\n");
   const started = await call(client, "delegate_task", {
     target_agent: "codex",
     prompt: "hi",
@@ -201,7 +201,7 @@ test("MCP delegate_task accepts rules=check and surfaces meta.rules", async (t) 
   await call(client, "task_wait", { task_ids: [started.task_id], wait_seconds: 10 });
   const view = await call(client, "task_status", { task_id: started.task_id });
   assert.equal(view.rules?.mode, "check");
-  assert.deepEqual(view.rules?.unseen, ["CLAUDE.md"]);
+  assert.deepEqual(view.rules?.unseen, [".cursorrules"]);
 });
 
 test("MCP delegate_task: dirty_worktree / allow_dirty / isolate", async (t) => {

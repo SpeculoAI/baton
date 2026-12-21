@@ -32,21 +32,13 @@ function touch(file: string, body = "x") {
   fs.writeFileSync(file, body);
 }
 
-const CLAUDE: RuleSupport = {
-  files: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
-  conditional: [
-    { file: "AGENTS.md", unless: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"] },
-  ],
-  rulesyncTarget: "claudecode",
-};
-
 const CODEX: RuleSupport = {
   files: ["AGENTS.md", "AGENTS.override.md"],
   rulesyncTarget: "codexcli",
 };
 
 const CURSOR: RuleSupport = {
-  files: ["AGENTS.md", "CLAUDE.md", ".cursor/rules", ".cursorrules"],
+  files: ["AGENTS.md", ".cursor/rules", ".cursorrules"],
   rulesyncTarget: "cursor",
 };
 
@@ -67,30 +59,26 @@ const KIMI: RuleSupport = {
   rulesyncTarget: "kimi-code",
 };
 
-test("kimi: .kimi-code/AGENTS.md is discovered at every level; kimi sees it and AGENTS.md but not CLAUDE.md", () => {
+test("kimi: .kimi-code/AGENTS.md is discovered at every level; kimi sees it and AGENTS.md but not GEMINI.md", () => {
   const root = tmp();
   gitInit(root);
   touch(path.join(root, ".kimi-code", "AGENTS.md"));
   touch(path.join(root, "AGENTS.md"));
-  touch(path.join(root, "CLAUDE.md"));
+  touch(path.join(root, "GEMINI.md"));
   touch(path.join(root, "sub", ".kimi-code", "AGENTS.md"));
   const found = discoverRules(path.join(root, "sub"));
   assert.deepEqual(found, [
     "../.kimi-code/AGENTS.md",
     "../AGENTS.md",
-    "../CLAUDE.md",
+    "../GEMINI.md",
     ".kimi-code/AGENTS.md",
   ]);
-  assert.deepEqual(unseenRules(found, KIMI), ["../CLAUDE.md"]);
-  assert.deepEqual(unseenRules(found, CLAUDE), [
-    "../.kimi-code/AGENTS.md",
-    "../AGENTS.md",
-    ".kimi-code/AGENTS.md",
-  ]);
+  assert.deepEqual(unseenRules(found, KIMI), ["../GEMINI.md"]);
+  assert.deepEqual(unseenRules(found, AGY), ["../.kimi-code/AGENTS.md", ".kimi-code/AGENTS.md"]);
 });
 
 test("unseenRules: a nested entry such as .agents/AGENTS.md is not mistaken for AGENTS.md", () => {
-  for (const s of [CLAUDE, CODEX, CURSOR]) {
+  for (const s of [CODEX, CURSOR, KIMI]) {
     assert.deepEqual(unseenRules([".agents/AGENTS.md", "../.agents/AGENTS.md"], s), [
       "../.agents/AGENTS.md",
       ".agents/AGENTS.md",
@@ -106,21 +94,21 @@ test("unseenRules: a nested entry such as .agents/AGENTS.md is not mistaken for 
 test("discoverRules: walks cwd up to git root; skips empty rule dirs; ignores below cwd", () => {
   const root = tmp();
   gitInit(root);
-  touch(path.join(root, "CLAUDE.md"));
+  touch(path.join(root, "GEMINI.md"));
   touch(path.join(root, "pkg", "AGENTS.md"));
   fs.mkdirSync(path.join(root, "pkg", ".cursor", "rules"), { recursive: true }); // empty → ignored
-  touch(path.join(root, "pkg", "src", "nested", "CLAUDE.md")); // below cwd → ignored
+  touch(path.join(root, "pkg", "src", "nested", "GEMINI.md")); // below cwd → ignored
   const cwd = path.join(root, "pkg");
   const found = discoverRules(cwd);
-  assert.deepEqual(found, ["../CLAUDE.md", "AGENTS.md"]);
+  assert.deepEqual(found, ["../GEMINI.md", "AGENTS.md"]);
 });
 
 test("discoverRules: non-git directory only scans cwd", () => {
   const root = tmp();
-  touch(path.join(root, "CLAUDE.md"));
+  touch(path.join(root, "GEMINI.md"));
   touch(path.join(root, "sub", "AGENTS.md"));
   assert.deepEqual(discoverRules(path.join(root, "sub")), ["AGENTS.md"]);
-  assert.deepEqual(discoverRules(root), ["CLAUDE.md"]);
+  assert.deepEqual(discoverRules(root), ["GEMINI.md"]);
 });
 
 test("discoverRules: non-empty .cursor/rules counts", () => {
@@ -131,27 +119,26 @@ test("discoverRules: non-empty .cursor/rules counts", () => {
 });
 
 test("unseenRules: no support → all found are unseen", () => {
-  assert.deepEqual(unseenRules(["CLAUDE.md", "AGENTS.md"], undefined), ["AGENTS.md", "CLAUDE.md"]);
+  assert.deepEqual(unseenRules(["GEMINI.md", "AGENTS.md"], undefined), ["AGENTS.md", "GEMINI.md"]);
 });
 
-test("unseenRules: only CLAUDE.md — codex/agy see it; claude/cursor do not", () => {
-  const found = ["CLAUDE.md"];
-  assert.deepEqual(unseenRules(found, CODEX), ["CLAUDE.md"]);
-  assert.deepEqual(unseenRules(found, AGY), ["CLAUDE.md"]);
-  assert.deepEqual(unseenRules(found, CLAUDE), []);
+test("unseenRules: only .cursorrules — codex/agy see it as unseen; cursor sees it natively", () => {
+  const found = [".cursorrules"];
+  assert.deepEqual(unseenRules(found, CODEX), [".cursorrules"]);
+  assert.deepEqual(unseenRules(found, AGY), [".cursorrules"]);
   assert.deepEqual(unseenRules(found, CURSOR), []);
 });
 
 test("unseenRules: only AGENTS.md — none unseen for all four", () => {
   const found = ["AGENTS.md"];
-  for (const s of [CLAUDE, CODEX, CURSOR, AGY]) assert.deepEqual(unseenRules(found, s), []);
+  for (const s of [CODEX, CURSOR, AGY, KIMI]) assert.deepEqual(unseenRules(found, s), []);
 });
 
-test("unseenRules: CLAUDE.md + AGENTS.md — claude treats AGENTS.md as unseen", () => {
-  const found = ["AGENTS.md", "CLAUDE.md"];
-  assert.deepEqual(unseenRules(found, CLAUDE), ["AGENTS.md"]);
-  assert.deepEqual(unseenRules(found, CODEX), ["CLAUDE.md"]);
-  assert.deepEqual(unseenRules(found, CURSOR), []);
+test("unseenRules: GEMINI.md + AGENTS.md — codex and cursor treat GEMINI.md as unseen; agy sees both", () => {
+  const found = ["AGENTS.md", "GEMINI.md"];
+  assert.deepEqual(unseenRules(found, CODEX), ["GEMINI.md"]);
+  assert.deepEqual(unseenRules(found, CURSOR), ["GEMINI.md"]);
+  assert.deepEqual(unseenRules(found, AGY), []);
 });
 
 test("rulesPointer: empty unseen → empty string", () => {
@@ -159,9 +146,9 @@ test("rulesPointer: empty unseen → empty string", () => {
 });
 
 test("rulesPointer: files and dirs use different wording", () => {
-  const text = rulesPointer(["../../CLAUDE.md", ".cursor/rules"]);
+  const text = rulesPointer(["../../GEMINI.md", ".cursor/rules"]);
   assert.match(text, /does not load automatically/);
-  assert.match(text, /- \.\.\/\.\.\/CLAUDE\.md/);
+  assert.match(text, /- \.\.\/\.\.\/GEMINI\.md/);
   assert.match(text, /- \.cursor\/rules\/ \(read the rule files that apply/);
   assert.match(text, /@path/);
 });
@@ -169,11 +156,11 @@ test("rulesPointer: files and dirs use different wording", () => {
 test("stripJsonc: comments, trailing commas, keeps // inside strings", () => {
   const raw = `{
     // comment
-    "targets": ["claudecode",], /* block */
+    "targets": ["codexcli",], /* block */
     "note": "keep // here",
   }`;
   assert.deepEqual(JSON.parse(stripJsonc(raw)), {
-    targets: ["claudecode"],
+    targets: ["codexcli"],
     note: "keep // here",
   });
 });
@@ -183,7 +170,7 @@ test("readRulesyncConfig: local overlay, array/object/*, parse failure", () => {
   fs.writeFileSync(
     path.join(root, "rulesync.jsonc"),
     `{
-    "targets": ["claudecode"],
+    "targets": ["codexcli"],
     "features": ["rules", "mcp"],
   }`,
   );
@@ -230,7 +217,7 @@ test("buildRulesyncReport: target_configured, features, gates, skipped", () => {
   assert.deepEqual(pending.gates, ["need --approve-mcps"]);
 
   const skipped = buildRulesyncReport(
-    { targets: ["claudecode"], features: ["rules"] },
+    { targets: ["codexcli"], features: ["rules"] },
     support,
     null,
   );

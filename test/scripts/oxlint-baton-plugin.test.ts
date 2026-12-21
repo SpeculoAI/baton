@@ -68,8 +68,8 @@ test("flags equality and switch cases on adapter id literals", () => {
     /agy/,
   );
   assert.match(
-    messages("SwitchCase", { type: "SwitchCase", test: bareTemplate("claude") })[0] ?? "",
-    /claude/,
+    messages("SwitchCase", { type: "SwitchCase", test: bareTemplate("codex") })[0] ?? "",
+    /codex/,
   );
 });
 

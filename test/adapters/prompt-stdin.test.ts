@@ -11,7 +11,6 @@ const PROMPT =
 
 const decoders: [string, (raw: string) => string][] = [
   ["codex", (raw) => raw],
-  ["claude", (raw) => raw],
   ["cursor", (raw) => raw],
   ["agy", (raw) => JSON.parse(raw).message.content],
 ];

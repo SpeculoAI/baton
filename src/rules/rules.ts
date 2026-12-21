@@ -101,23 +101,10 @@ function basenameMatch(foundRel: string, entry: string): boolean {
   return toPosix(foundRel).replace(/^(\.\.\/)+/, "") === entry;
 }
 
-function levelHasAny(found: string[], foundRel: string, names: string[]): boolean {
-  const dir = path.posix.dirname(toPosix(foundRel));
-  const prefix = dir === "." ? "" : `${dir}/`;
-  return names.some((name) => {
-    const candidate = `${prefix}${name}`;
-    return found.some((f) => toPosix(f) === candidate);
-  });
-}
-
-function readsNatively(foundRel: string, found: string[], support: RuleSupport): boolean {
+function readsNatively(foundRel: string, support: RuleSupport): boolean {
   const n = toPosix(foundRel);
   for (const entry of support.files) {
     if (basenameMatch(n, entry)) return true;
-  }
-  for (const cond of support.conditional ?? []) {
-    if (!basenameMatch(n, cond.file)) continue;
-    if (!levelHasAny(found, n, cond.unless)) return true;
   }
   return false;
 }
@@ -126,7 +113,7 @@ function readsNatively(foundRel: string, found: string[], support: RuleSupport):
 export function unseenRules(found: string[], support: RuleSupport | undefined): string[] {
   const list = [...found].map(toPosix).sort();
   if (!support) return list;
-  return list.filter((rel) => !readsNatively(rel, list, support));
+  return list.filter((rel) => !readsNatively(rel, support));
 }
 
 /** English pointer block for `--rules pointer`. Empty when nothing to inject. */
@@ -219,7 +206,7 @@ export function loadJsoncObject(file: string): Record<string, unknown> | "missin
 /** Targets from a rulesync object. A missing key uses the default. Null when the value is present but invalid. */
 export function configTargets(raw: Record<string, unknown>): RulesyncConfig["targets"] | null {
   const targetsRaw = raw.targets;
-  if (targetsRaw === undefined) return ["claudecode", "codexcli", "opencode"];
+  if (targetsRaw === undefined) return ["codexcli", "opencode"];
   if (targetsRaw === "*") return "*";
   if (Array.isArray(targetsRaw)) {
     const list = asStringList(targetsRaw);

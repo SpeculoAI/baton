@@ -48,5 +48,5 @@ Apps launched from the Dock, such as the Cursor IDE, often do not inherit an nvm
 
 Reload the plugin (new session) so MCP picks up tools. Then:
 
-- One bounded handoff → `baton-rescue` (supports `--scope`, `--isolate`, Cursor/Codex/Claude `--model`)
+- One bounded handoff → `baton-rescue` (supports `--scope`, `--isolate`, Cursor/Codex/Agy/Kimi `--model`)
 - Several jobs / dependencies / review → `baton-orchestrate`

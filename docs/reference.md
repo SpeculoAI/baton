@@ -40,7 +40,7 @@ The full manual: every install path, flag, status, and calling convention. For t
 npx @speculoai/baton install
 ```
 
-This installs the `baton` command globally and the plugin into the agent CLIs you select. You can instead distribute the skills through rulesync; see [Distribute baton through rulesync](#distribute-baton-through-rulesync). In a TTY, `install` / `update` / `uninstall` show a short interactive flow (multi-select on install, progress, ✓/✗) and **do not** print the JSON blob — exit code is enough. Scripts and non-TTY runs still get one JSON object on stdout. `--only <agent>` is repeatable (`claude`, `codex`, `cursor`, `agy`, `gemini`), and `--force` reinstalls. `--dry-run` prints the commands, including update steps that may run during `install`.
+This installs the `baton` command globally and the plugin into the agent CLIs you select. You can instead distribute the skills through rulesync; see [Distribute baton through rulesync](#distribute-baton-through-rulesync). In a TTY, `install` / `update` / `uninstall` show a short interactive flow (multi-select on install, progress, ✓/✗) and **do not** print the JSON blob — exit code is enough. Scripts and non-TTY runs still get one JSON object on stdout. `--only <agent>` is repeatable (`codex`, `cursor`, `agy`, `gemini`), and `--force` reinstalls. `--dry-run` prints the commands, including update steps that may run during `install`.
 
 `npm i -g @speculoai/baton` upgrades the CLI only. Use `baton update` or the following command to update both the CLI and the recorded host plugins.
 
@@ -59,14 +59,14 @@ Remove the plugin from those CLIs with `npx @speculoai/baton uninstall`. That le
 After the plugins install in a TTY (no `--only`, no `--dry-run`), `install` recommends [rulesync](https://github.com/dyoshikawa/rulesync) so your agents share one set of rules, MCP servers, skills and hooks. Baton never depends on it. The same flow runs on its own with:
 
 ```bash
-baton rules init [--install project|global|skip] [--source claudecode|codexcli|cursor | --template]
+baton rules init [--install project|global|skip] [--source codexcli|cursor|antigravity-cli|kimi-code | --template]
                  [--targets <agent>[,<agent>]] [--yes] [--dry-run]
 ```
 
 1. If rulesync is not found (project `node_modules/.bin`, then PATH), choose: install into the project (`npm i -D rulesync`, only when the git root has a `package.json`), globally (`npm i -g rulesync`), or skip. Baton checks again after npm and stops with the reason if rulesync is still missing.
 2. Outside a git repo it only installs. If `.rulesync/` already exists it reports that and stops.
-3. With existing rule files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules`) you pick one to import, or start from an empty template. Baton strips rulesync's template samples (a Codex `:danger-full-access` profile, demo MCP servers, a sample hook) and drops empty MCP/hooks sources so they do not blank your existing files. `CLAUDE.local.md` is never imported.
-4. When `rulesync.jsonc` is absent Baton writes one: `targets` from your agents (`claude`→`claudecode`, `codex`→`codexcli`, `cursor`→`cursor`, `agy`→`antigravity-cli`, `kimi`→`kimi-code`), `features` `rules, mcp, subagents, skills, hooks` (not `permissions`, which rewrites Codex approval settings), and `delete: false`.
+3. With existing rule files (`AGENTS.md`, `.cursor/rules`, `GEMINI.md`) you pick one to import, or start from an empty template. Baton strips rulesync's template samples (a Codex `:danger-full-access` profile, demo MCP servers, a sample hook) and drops empty MCP/hooks sources so they do not blank your existing files.
+4. When `rulesync.jsonc` is absent Baton writes one: `targets` from your agents (`codex`→`codexcli`, `cursor`→`cursor`, `agy`→`antigravity-cli`, `kimi`→`kimi-code`), `features` `rules, mcp, subagents, skills, hooks` (not `permissions`, which rewrites Codex approval settings), and `delete: false`.
 5. Baton previews `rulesync generate` grouped as overwrite / delete / changed settings / create, marking files that are not in git or have uncommitted changes, and applies it only after you confirm (or `--yes`). Declining keeps `.rulesync/` and `rulesync.jsonc` so you can edit them and run `npx rulesync generate` yourself.
 
 Non-TTY runs never prompt: pass `--install` when rulesync is missing and `--source`/`--template` when rule files exist (otherwise `status: "needs_input"`, exit 1); without `--yes` the result is `status: "previewed"`. `install --rulesync project|global|skip` answers the install question up front and also enables the step in non-TTY runs; its result appears under `rulesync` and never changes the install exit code.
@@ -115,7 +115,7 @@ The record lives at `~/.baton/installed.json` as `rulesync_source` (`dir`, `sync
 
 1. **Supported platforms**: macOS, Linux, and native Windows 10/11 (PowerShell or cmd; WSL is treated as Linux).
 2. **Node.js** >= 20.17.
-3. At least one supported Agent CLI installed and logged in locally (`codex`, `claude`, `agy`, `cursor`, or `kimi`).
+3. At least one supported Agent CLI installed and logged in locally (`codex`, `agy`, `cursor`, or `kimi`).
 4. A marketplace install does not put `baton` on PATH. Run `/baton:setup`, or `npm install -g @speculoai/baton`.
 5. (Optional) Local checkout:
    ```bash
@@ -124,37 +124,6 @@ The record lives at `~/.baton/installed.json` as `rulesync_source` (`dir`, `sync
    npm install
    npm run build
    ```
-
----
-
-### Claude Code
-
-Claude Code supports plugins via its plugin marketplace.
-
-#### Remote One-Click Install (Recommended)
-
-Run directly in your system terminal:
-
-```bash
-claude plugin marketplace add https://github.com/SpeculoAI/baton
-claude plugin install baton@speculoai
-```
-
-Or inside an active `claude` session using Slash commands:
-
-```text
-/plugin marketplace add https://github.com/SpeculoAI/baton
-/plugin install baton@speculoai
-```
-
-#### Local Checkout Install
-
-From inside your local `baton` directory:
-
-```bash
-claude plugin marketplace add .
-claude plugin install baton@speculoai
-```
 
 ---
 
@@ -289,9 +258,9 @@ gemini extensions update baton
 
 ---
 
-### Generic MCP Clients (Claude Desktop / Windsurf / etc.)
+### Generic MCP Clients (Windsurf / Zed / etc.)
 
-Baton exposes a standard Stdio MCP server compatible with any MCP client (including Claude Desktop, Windsurf, Zed, Cline, Roo Code).
+Baton exposes a standard Stdio MCP server compatible with any MCP client (including Windsurf, Zed, Cline, Roo Code).
 
 Add the following to your client's MCP configuration JSON:
 
@@ -319,10 +288,10 @@ baton agents
 Example output:
 
 ```json
-{"agents":[{"id":"codex","installed":true,"bin":"/opt/homebrew/bin/codex","version":"codex-cli 0.167.0"},{"id":"claude","installed":true,"bin":"/Users/user/.local/bin/claude","version":"2.1.323 (Claude Code)"},{"id":"cursor","installed":true,"bin":"/Users/user/.local/bin/cursor-agent","version":"2026.11.11-043ef28"},{"id":"agy","installed":true,"bin":"/Users/user/.local/bin/agy","version":"1.5.6"}]}
+{"agents":[{"id":"codex","installed":true,"bin":"/opt/homebrew/bin/codex","version":"codex-cli 0.167.0"},{"id":"cursor","installed":true,"bin":"/Users/user/.local/bin/cursor-agent","version":"2026.11.11-043ef28"},{"id":"agy","installed":true,"bin":"/Users/user/.local/bin/agy","version":"1.5.6"}]}
 ```
 
-Only agents with `installed: true` can be delegation targets. Each entry includes `capabilities`: `model`, `effort`, and `usage` are booleans; `readonly` is `os-sandbox`, `agent-enforced`, `degraded`, or `unsupported`. `list_agents` returns the same list. Registered targets are `codex`, `claude`, `cursor`, `agy`, and `kimi` (the JSON above is abbreviated).
+Only agents with `installed: true` can be delegation targets. Each entry includes `capabilities`: `model`, `effort`, and `usage` are booleans; `readonly` is `os-sandbox`, `agent-enforced`, `degraded`, or `unsupported`. `list_agents` returns the same list. Registered targets are `codex`, `cursor`, `agy`, and `kimi` (the JSON above is abbreviated).
 
 ---
 
@@ -338,7 +307,7 @@ After installation the host loads three skills:
 
 Say something like "rescue this refactor to Codex" and the host runs `baton start` through its shell, then repeats `baton wait --for 50` until the job stops. The skills rely only on shell commands; they do not need the host to have background sub-agents.
 
-**Routing**: use the target the user names. Otherwise implementation and debugging go to `codex`, or to `claude` when the current session is already Codex. Never delegate to yourself.
+**Routing**: use the target the user names. Otherwise implementation and debugging go to `codex`; when the current session is already Codex, pick another installed target from `baton agents` or ask the user. Never delegate to yourself.
 
 ### Command line
 
@@ -346,7 +315,7 @@ Every command prints exactly one JSON object (except `tail`, `result`, `diff` an
 
 ```bash
 baton agents
-baton start --target <codex|claude|cursor|agy|kimi> [--prompt <text> | stdin] [--file <path>[:N[-M]]]... [--effort low|medium|high|xhigh|ultra]
+baton start --target <codex|cursor|agy|kimi> [--prompt <text> | stdin] [--file <path>[:N[-M]]]... [--effort low|medium|high|xhigh|ultra]
             [--model <id>] [--idle-timeout <s>] [--max-duration <s>] [--cwd <dir>]
             [--scope <glob> ...] [--scope-on-violation warn|fail]
             [--mode readonly|write] [--allow-weak] [--isolate] [--allow-dirty]
@@ -367,10 +336,10 @@ baton report [id] [--title <t>] [--body <text>] [--label <name>]... [--submit]  
 baton mcp                            # start the MCP server (stdio)
 ```
 
-- `--effort` (`low|medium|high|xhigh|ultra`) maps to each CLI's native flag and is kept across `reply`: Codex `-c model_reasoning_effort=...`; Claude/Agy `--effort` (`ultra` maps to `max`, others pass through including `xhigh`). Cursor has no separate effort setting (`cursor-agent` rejects `<id>[effort=...]`), so `--target cursor --effort` fails at `start`; pick a model id that embeds the tier instead (`cursor-agent --list-models`, e.g. `gpt-5.3-codex-high`). Kimi rejects `--effort` at `start` as well; it is not ignored.
-- `--model <id>` (Cursor, Codex, Claude, Agy and Kimi): sets the requested model, stored on the task and kept across `reply`. Codex gets `-m <id>` on both `exec` and `exec resume` (combines with `--effort`). Claude gets `--model <id>` on every turn, because `--resume` alone falls back to the default model; aliases such as `sonnet` / `opus` pass through unchanged, and it combines with `--effort`. Agy accepts `--model` on a new session and on resume (run `agy models` to list ids); most Agy model ids embed a tier suffix (e.g. `gemini-4-carbon-high`), and Agy rejects conflicting `--model` and `--effort` combinations, so pass one or keep them consistent. Cursor passes the id unchanged as `--model <id>`; combining it with `--effort` errors. Kimi passes `-m <id>`; combining it with `--effort` errors. `status` shows `model` (requested) and `model_argv` (passed to the CLI). That is not a provider-confirmed “actual model”.
+- `--effort` (`low|medium|high|xhigh|ultra`) maps to each CLI's native flag and is kept across `reply`: Codex `-c model_reasoning_effort=...`; Agy `--effort` (`ultra` maps to `max`, others pass through including `xhigh`). Cursor has no separate effort setting (`cursor-agent` rejects `<id>[effort=...]`), so `--target cursor --effort` fails at `start`; pick a model id that embeds the tier instead (`cursor-agent --list-models`, e.g. `gpt-5.3-codex-high`). Kimi rejects `--effort` at `start` as well; it is not ignored.
+- `--model <id>` (Cursor, Codex, Agy and Kimi): sets the requested model, stored on the task and kept across `reply`. Codex gets `-m <id>` on both `exec` and `exec resume` (combines with `--effort`). Agy accepts `--model` on a new session and on resume (run `agy models` to list ids); most Agy model ids embed a tier suffix (e.g. `gemini-4-carbon-high`), and Agy rejects conflicting `--model` and `--effort` combinations, so pass one or keep them consistent. Cursor passes the id unchanged as `--model <id>`; combining it with `--effort` errors. Kimi passes `-m <id>`; combining it with `--effort` errors. `status` shows `model` (requested) and `model_argv` (passed to the CLI). That is not a provider-confirmed “actual model”.
 - `--idle-timeout` defaults to 600: the job stops only after that many seconds without a single output byte. `--max-duration` is unlimited by default. Both apply per turn and restart on `reply`.
-- **`--mode readonly|write` (default `write`):** maps to each CLI's read-only path (Codex `--sandbox read-only`, Claude `--permission-mode plan`, Cursor `--mode ask`, Agy `--mode plan`). Stored on the task and kept across `reply`. Baton takes a new Git baseline at the start of each turn (`start` and `reply`). Net changes against that baseline turn `success` into `readonly_violation` and are listed by path in `readonly_violations`. Readonly tasks share the working tree because `--isolate` is unavailable, so host edits in that tree during the turn also count. Targets with no mapping fail unless `--allow-weak` is set. **Breaking note:** new terminal status `readonly_violation`.
+- **`--mode readonly|write` (default `write`):** maps to each CLI's read-only path (Codex `--sandbox read-only`, Cursor `--mode ask`, Agy `--mode plan`). Stored on the task and kept across `reply`. Baton takes a new Git baseline at the start of each turn (`start` and `reply`). Net changes against that baseline turn `success` into `readonly_violation` and are listed by path in `readonly_violations`. Readonly tasks share the working tree because `--isolate` is unavailable, so host edits in that tree during the turn also count. Targets with no mapping fail unless `--allow-weak` is set. **Breaking note:** new terminal status `readonly_violation`.
   - **macOS + Codex readonly:** Codex's own Seatbelt sandbox blocks `/tmp`, so Apple's `/usr/bin/git` shim prints `couldn't create cache file '/tmp/xcrun_db-…' (errno=Operation not permitted)` and spends ~2 s per call re-resolving the toolchain. The git command still exits 0 with correct output. Baton cannot change Codex's sandbox profile; to avoid the noise, make sure the worker's PATH finds a real git first (Homebrew `/opt/homebrew/bin/git`, or the directory of `xcrun -f git`).
 - **`--isolate` / `--allow-dirty` (write only):** `--isolate` creates a task worktree from `HEAD` (branch `baton/task-<id8>`) and records `worktree.path`, `worktree.branch`, `worktree.source_cwd`, and the starting commit in `worktree.base_sha`. `reply` continues in that tree, and `ls` from the source directory still lists the task. Changes stay in the worktree until you bring them back with `baton apply`. In-place write on a dirty tree (tracked or untracked, non-ignored) returns `dirty_worktree` with `dirty_paths` unless you pass `--allow-dirty`. These options are mutually exclusive and neither works with `--mode readonly`.
   - **Automatic selection.** When Worktrunk (`wt`) is on PATH, Baton uses it and records `worktree.provider: "worktrunk"`. Worktrunk honors `.config/wt.toml` and `.worktreeinclude` and handles copy-on-write (CoW) copies and hooks. Baton preserves Worktrunk's hook approval requirements.
@@ -471,13 +440,12 @@ First-turn metrics come from `turns/1.json`. If it has no `activity`, Baton repl
 
 | Target | Native project rules | rulesync id | Load gates Baton reports |
 |---|---|---|---|
-| `claude` | `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` (and `AGENTS.md` only when none of those exist) | `claudecode` | none for MCP under Baton’s `-p` path (project `.mcp.json` loads without an approval prompt) |
 | `codex` | `AGENTS.md`, `AGENTS.override.md` | `codexcli` | project `.codex/config.toml` MCP needs a trusted project path; hooks need persisted hook trust. A baton worktree is a separate path and does not inherit the main repo’s `trust_level`. |
-| `cursor` | `AGENTS.md`, `CLAUDE.md`, `.cursor/rules`, `.cursorrules` | `cursor` | project MCP needs `--approve-mcps` (Baton only passes `--trust`) |
+| `cursor` | `AGENTS.md`, `.cursor/rules`, `.cursorrules` | `cursor` | project MCP needs `--approve-mcps` (Baton only passes `--trust`) |
 | `agy` | `AGENTS.md`, `GEMINI.md`, `.agents/*`, `.agent/rules` | `antigravity-cli` | none surveyed |
 | `kimi` | `AGENTS.md`, `.kimi-code/AGENTS.md` (every level from the git root to cwd; verified 2026-11-26, kimi 2.8.0) | `kimi-code` | project `.kimi-code/mcp.json` loads under `kimi -p` only in a trusted workspace (or with `KIMI_CODE_TRUST_WORKSPACE=1`; Baton sets neither); rulesync writes kimi hooks only with `--global` |
 
-**Known limits:** Baton does not read `~/.codex/config.toml`, so Codex `project_doc_fallback_filenames` and explicit `trust_level` are not detected (`CLAUDE.md` may be reported as `unseen` even if you configured a fallback). Self-check loaded Codex instructions with `codex debug prompt-input`. User-global rules (`~/.claude/CLAUDE.md`, etc.) are out of scope.
+**Known limits:** Baton does not read `~/.codex/config.toml`, so Codex `project_doc_fallback_filenames` and explicit `trust_level` are not detected (fallback rule files may be reported as `unseen` even if you configured them). Self-check loaded Codex instructions with `codex debug prompt-input`. User-global rules (`~/.codex/AGENTS.md`, etc.) are out of scope.
 
 ### Statuses and liveness
 
@@ -520,8 +488,8 @@ baton reply <id> --as human --prompt "A"
 - Pass repeatable `--scope <glob>` to replace the allowed paths and add them to the next prompt. Baton takes a fresh scope baseline from the task's Git working tree before that turn. Earlier edits already present in the baseline do not count against the new scope.
 - Pass `--scope-on-violation warn|fail` to set the policy. A policy-only reply requires an existing scope and keeps its baseline. If you replace the scope and omit the policy, Baton keeps the previous policy or defaults to `warn`.
 - Pass `--check "<cmd>"` to replace the acceptance command. An empty or whitespace-only value clears it. Changes to scope, policy, and check apply from the next turn onward.
-- Pass `--model <id>` to override the model for future turns (`cursor`, `codex`, `claude`, `agy`, or `kimi`). An empty or whitespace-only value clears the override back to the CLI default.
-- Pass `--effort <low|medium|high|xhigh|ultra>` to override reasoning effort for future turns (`codex`, `claude`, or `agy`; `ultra` maps to `max` on `claude` and `agy`). Pass an empty string (`""`) to clear the override back to the CLI default.
+- Pass `--model <id>` to override the model for future turns (`cursor`, `codex`, `agy`, or `kimi`). An empty or whitespace-only value clears the override back to the CLI default.
+- Pass `--effort <low|medium|high|xhigh|ultra>` to override reasoning effort for future turns (`codex` or `agy`; `ultra` maps to `max` on `agy`). Pass an empty string (`""`) to clear the override back to the CLI default.
 - Each turn's author, input, effective `model` / `model_source`, and result are stored in `turns/<n>.json`.
 
 After `quota_exceeded` or an unexpected supervisor exit, wait for quota to reset or restore the environment, then run `baton reply <id> --prompt "继续"` if the task has a session. Baton resumes the original conversation and reuses the original worktree for an `--isolate` task. Once the task finishes successfully, run `baton apply <id>` to bring the work back. A task already recorded as `failed` by an older Baton release lacks the failure reason required for this recovery.
@@ -573,10 +541,9 @@ Task directories are never deleted automatically; use `baton prune --older <days
 | `codex` | `turn.completed.usage` | `input_tokens` | `cached_input_tokens` | `output_tokens` | `reasoning_output_tokens` |
 | `cursor` | `result.usage` | `inputTokens + cacheReadTokens + cacheWriteTokens` | `cacheReadTokens` | `outputTokens` | `reasoningTokens` |
 | `agy` | `result.usage` | `input_tokens + cache_read_tokens` | `cache_read_tokens` | `output_tokens` | `thinking_tokens` |
-| `claude` | `result.usage` | `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` | `cache_read_input_tokens` | `output_tokens` | `output_tokens_details.thinking_tokens` |
 | `kimi` | No usage reported | — | — | — | — |
 
-The last usage snapshot reported in a turn supplies its token counts. Cursor and Claude report per-turn counts. Codex and Agy report session totals. On a follow-up turn, Baton subtracts the previous snapshot's normalized counts and keeps the current cumulative snapshot in `raw`. It omits `usage` when the previous snapshot or a valid required delta is missing, and omits `reasoning` when its delta is unavailable. Orphan recovery leaves metrics unwritten.
+The last usage snapshot reported in a turn supplies its token counts. Cursor reports per-turn counts. Codex and Agy report session totals. On a follow-up turn, Baton subtracts the previous snapshot's normalized counts and keeps the current cumulative snapshot in `raw`. It omits `usage` when the previous snapshot or a valid required delta is missing, and omits `reasoning` when its delta is unavailable. Orphan recovery leaves metrics unwritten.
 
 In `events.jsonl`, `tool_call` events carry `kind`. Shell calls can also carry `intent` (`explore` or `verify`), inferred from the command. The `usage` event carries the normalized snapshot from the CLI before any turn-level subtraction. Readable `baton tail` output shows it as `usage in=… cached=… out=…[ reasoning=…]`, with the bracketed portion present only when `reasoning` is available.
 
@@ -587,7 +554,6 @@ In `events.jsonl`, `tool_call` events carry `kind`. Shell calls can also carry `
 | Agent | First call | Resume | Notes |
 | :--- | :--- | :--- | :--- |
 | **Codex** | `codex exec --json --color never --approve-for-me --skip-git-repo-check --cd <cwd> -` | `codex exec resume --json <thread_id> -` | write uses `--approve-for-me` (conflicts with `--sandbox`); readonly first turn uses `--sandbox read-only`; `exec resume` has no sandbox flag and rejects `--cd` / `--color` |
-| **Claude Code** | `claude -p --output-format stream-json --verbose --permission-mode acceptEdits --permission-prompts none` | add `--resume <session_id>` | readonly → `--permission-mode plan`; `stream-json` with `-p` requires `--verbose`; hook events stay out of the event stream |
 | **Cursor** | `cursor-agent --print --force --trust --output-format stream-json --workspace <cwd>` | add `--resume <session_id>` | readonly → `--mode ask` (drops `--force`, keeps `--trust`); prefers `cursor-agent`, then `agent`; never the IDE's `cursor` |
 | **Antigravity (agy)** | `agy --print= --mode accept-edits --input-format stream-json --output-format stream-json` (prompt via stdin) | add `--conversation <id>` | readonly → `--mode plan`; replies stream as deltas; the full text comes from the final `result` |
 | **Kimi Code (kimi)** | `kimi -p <prompt> --output-format stream-json [-m <model>]` (prompt in argv: `kimi -p` has no stdin form) | add `-S <session_id>` (`-m` is passed again every turn) | no readonly mapping: `-p` always runs with auto permission and rejects `--plan`, so `--mode readonly` needs `--allow-weak` and relies on the post-run `readonly_violation` check; `--effort` is rejected at `start` (it is not ignored); the session id arrives only on the last line, so a turn cancelled or timed out before it ends leaves none and the next `reply` starts a new kimi session; server-side errors show only `Prompt turn ended with reason: failed` plus kimi's `See log:` path; because the prompt is an argument, other local users can see it in the process list (`ps`), and on Linux a prompt over 128 KiB (`MAX_ARG_STRLEN`) fails to start with `E2BIG` |
@@ -609,7 +575,6 @@ Any output line a parser does not recognize is kept as a `raw` event, never drop
 | Worker | Write-mode flags | Effect |
 |---|---|---|
 | Codex | `--approve-for-me` | Workspace-write sandbox; edits and commands run without asking |
-| Claude Code | `--permission-mode acceptEdits --permission-prompts none` | File edits are accepted automatically |
 | Cursor | `--force --trust` | Commands and edits run without confirmation |
 | Antigravity | `--mode accept-edits` | Edits are accepted automatically |
 | Kimi Code | `-p` (built-in auto permission) | File edits and shell commands run without asking; deny rules in kimi's config still apply |

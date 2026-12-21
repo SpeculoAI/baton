@@ -78,11 +78,9 @@ function fakeRun(
       return ok;
     }
     if (args[0] === "import") {
-      write(root, ".rulesync/rules/CLAUDE.md", "imported");
+      write(root, ".rulesync/rules/project.md", "imported");
       write(root, ".rulesync/hooks.jsonc", '{"version":1,"hooks":{}}');
       write(root, ".rulesync/mcp.jsonc", '{"mcpServers":{"mine":{"command":"echo"}}}');
-      if (fs.existsSync(path.join(root, "CLAUDE.local.md")))
-        write(root, ".rulesync/rules/CLAUDE.local.md", "personal");
       return ok;
     }
     if (args[0] === "generate" && args.includes("--dry-run")) {
@@ -137,8 +135,7 @@ function prompter(
 }
 
 test("agent ids map to rulesync targets; agents without one are dropped", () => {
-  assert.deepEqual(rulesyncTargets(["claude", "codex", "cursor", "agy", "gemini"]), [
-    "claudecode",
+  assert.deepEqual(rulesyncTargets(["codex", "cursor", "agy", "gemini"]), [
     "codexcli",
     "cursor",
     "antigravity-cli",
@@ -148,12 +145,11 @@ test("agent ids map to rulesync targets; agents without one are dropped", () => 
 
 test("detectSources lists importable rule files at the repo root", (t) => {
   const { root } = repo(t);
-  write(root, "CLAUDE.md", "a");
   write(root, "AGENTS.md", "b");
   write(root, ".cursor/rules/x.mdc", "c");
   assert.deepEqual(
     detectSources(root).map((s) => s.target),
-    ["codexcli", "claudecode", "cursor", "antigravity-cli", "kimi-code"],
+    ["codexcli", "cursor", "antigravity-cli", "kimi-code"],
   );
 });
 
@@ -179,7 +175,7 @@ test("already initialized: says so and touches nothing", async (t) => {
   const { run, calls } = fakeRun(root);
   const res = await rulesInit({
     cwd: root,
-    agents: ["claude"],
+    agents: ["codex"],
     env,
     run,
     prompt: prompter({}).prompt,
@@ -193,7 +189,7 @@ test("outside a git repo: only global/skip, and no initialization", async (t) =>
   const { root, env } = repo(t, { git: false, pkg: true });
   const { run, calls } = fakeRun(root);
   const { prompt, seen } = prompter({ install: "skip" });
-  const res = await rulesInit({ cwd: root, agents: ["claude"], env, run, prompt });
+  const res = await rulesInit({ cwd: root, agents: ["codex"], env, run, prompt });
   assert.deepEqual(seen.installChoices, ["global", "skip"]);
   assert.match(seen.projectUnavailable ?? "", /git repository/);
   assert.equal(res.status, "skipped");
@@ -204,10 +200,10 @@ test("no package.json: project install is not offered and is refused when forced
   const { root, env } = repo(t);
   const { run } = fakeRun(root);
   const { prompt, seen } = prompter({ install: "skip" });
-  await rulesInit({ cwd: root, agents: ["claude"], env, run, prompt });
+  await rulesInit({ cwd: root, agents: ["codex"], env, run, prompt });
   assert.deepEqual(seen.installChoices, ["global", "skip"]);
   assert.match(seen.projectUnavailable ?? "", /package\.json/);
-  const forced = await rulesInit({ cwd: root, agents: ["claude"], env, run, install: "project" });
+  const forced = await rulesInit({ cwd: root, agents: ["codex"], env, run, install: "project" });
   assert.equal(forced.status, "failed");
 });
 
@@ -217,7 +213,7 @@ test("project install runs npm, re-detects, then initializes from the template w
     ops: [{ action: "write", kind: "file", feature: "rules", path: "AGENTS.md" }],
   });
   const { prompt, seen } = prompter({ install: "project", confirm: true });
-  const res = await rulesInit({ cwd: root, agents: ["claude", "codex"], env, run, prompt });
+  const res = await rulesInit({ cwd: root, agents: ["cursor", "codex"], env, run, prompt });
   assert.equal(res.status, "generated", res.detail ?? "");
   assert.deepEqual(res.install, {
     choice: "project",
@@ -241,7 +237,7 @@ test("project install runs npm, re-detects, then initializes from the template w
     /root: true/,
   );
   const config = JSON.parse(fs.readFileSync(path.join(root, "rulesync.jsonc"), "utf8"));
-  assert.deepEqual(config.targets, ["claudecode", "codexcli"]);
+  assert.deepEqual(config.targets, ["cursor", "codexcli"]);
   assert.deepEqual(config.features, ["rules", "mcp", "subagents", "skills", "hooks"]);
   assert.equal(config.delete, false);
   assert.equal(fs.readFileSync(path.join(root, "AGENTS.md"), "utf8"), "generated");
@@ -252,7 +248,7 @@ test("npm failure or a missing binary after npm stops before initialization", as
   const failing = fakeRun(root, { npmFails: true });
   const res = await rulesInit({
     cwd: root,
-    agents: ["claude"],
+    agents: ["codex"],
     env,
     run: failing.run,
     install: "global",
@@ -263,7 +259,7 @@ test("npm failure or a missing binary after npm stops before initialization", as
   const silent = fakeRun(root);
   const missing = await rulesInit({
     cwd: root,
-    agents: ["claude"],
+    agents: ["codex"],
     env,
     run: silent.run,
     install: "global",
@@ -274,13 +270,12 @@ test("npm failure or a missing binary after npm stops before initialization", as
   assert.equal(fs.existsSync(path.join(root, ".rulesync")), false);
 });
 
-test("import from Claude: preview flags AGENTS.md overwrite; cancelling keeps it intact", async (t) => {
+test("import from Cursor: preview flags AGENTS.md overwrite; cancelling keeps it intact", async (t) => {
   const { root, env } = repo(t, { pkg: true });
   installLocalBin(root);
-  write(root, "CLAUDE.md", "# claude");
+  write(root, ".cursorrules", "# cursor");
   write(root, "AGENTS.md", "# codex original");
-  write(root, "CLAUDE.local.md", "personal");
-  spawnSync("git", ["add", "CLAUDE.md", "AGENTS.md"], { cwd: root });
+  spawnSync("git", ["add", ".cursorrules", "AGENTS.md"], { cwd: root });
   spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "rules"], {
     cwd: root,
   });
@@ -293,14 +288,14 @@ test("import from Claude: preview flags AGENTS.md overwrite; cancelling keeps it
     ],
   });
   const { prompt, seen } = prompter({
-    source: { kind: "import", target: "claudecode" },
+    source: { kind: "import", target: "cursor" },
     confirm: false,
   });
-  const res = await rulesInit({ cwd: root, agents: ["claude", "codex"], env, run, prompt });
-  assert.deepEqual(seen.sources, ["codexcli", "claudecode", "antigravity-cli", "kimi-code"]);
+  const res = await rulesInit({ cwd: root, agents: ["cursor", "codex"], env, run, prompt });
+  assert.deepEqual(seen.sources, ["codexcli", "cursor", "antigravity-cli", "kimi-code"]);
   assert.ok(
     calls.includes(
-      "rulesync import --targets claudecode --features rules,mcp,subagents,skills,hooks --silent",
+      "rulesync import --targets cursor --features rules,mcp,subagents,skills,hooks --silent",
     ),
   );
   assert.deepEqual(
@@ -312,7 +307,6 @@ test("import from Claude: preview flags AGENTS.md overwrite; cancelling keeps it
   );
   assert.equal(res.status, "cancelled");
   assert.equal(fs.readFileSync(path.join(root, "AGENTS.md"), "utf8"), "# codex edited");
-  assert.equal(fs.existsSync(path.join(root, ".rulesync/rules/CLAUDE.local.md")), false);
   assert.equal(
     fs.existsSync(path.join(root, ".rulesync/hooks.jsonc")),
     false,
@@ -323,7 +317,6 @@ test("import from Claude: preview flags AGENTS.md overwrite; cancelling keeps it
     true,
     "non-empty MCP source is kept",
   );
-  assert.ok(res.notes?.some((n) => /CLAUDE\.local\.md/.test(n)));
   const added = fs
     .readdirSync(root)
     .filter((f) => !before.has(f))
@@ -335,19 +328,19 @@ test("import from Claude: preview flags AGENTS.md overwrite; cancelling keeps it
 test("non-interactive: existing rule files need --source; without --yes it only previews", async (t) => {
   const { root, env } = repo(t, { pkg: true });
   installLocalBin(root);
-  write(root, "CLAUDE.md", "# claude");
+  write(root, ".cursorrules", "# cursor");
   const { run, calls } = fakeRun(root, {
     ops: [{ action: "write", kind: "file", feature: "rules", path: "AGENTS.md" }],
   });
-  const needs = await rulesInit({ cwd: root, agents: ["claude"], env, run });
+  const needs = await rulesInit({ cwd: root, agents: ["cursor"], env, run });
   assert.equal(needs.status, "needs_input");
   assert.match(needs.detail ?? "", /--source/);
   const previewed = await rulesInit({
     cwd: root,
-    agents: ["claude"],
+    agents: ["cursor"],
     env,
     run,
-    source: { kind: "import", target: "claudecode" },
+    source: { kind: "import", target: "cursor" },
   });
   assert.equal(previewed.status, "previewed");
   assert.ok(!calls.includes("rulesync generate --silent"));
@@ -360,7 +353,7 @@ test("existing rulesync.jsonc is kept as is", async (t) => {
   const { run } = fakeRun(root);
   const res = await rulesInit({
     cwd: root,
-    agents: ["claude"],
+    agents: ["codex"],
     env,
     run,
     prompt: prompter({}).prompt,
@@ -375,12 +368,12 @@ test("existing rulesync.jsonc is kept as is", async (t) => {
 
 test("classifyPlan groups setting keys per file and warns on hooks/permissions", (t) => {
   const { root } = repo(t);
-  write(root, ".claude/settings.json", "{}");
+  write(root, ".cursor/hooks.json", "{}");
   write(root, ".codex/config.toml", "");
-  write(root, "CLAUDE.local.md", "x");
+  write(root, "GEMINI.md", "x");
   const items = classifyPlan(root, [
-    { action: "write", kind: "file", feature: "hooks", path: ".claude/settings.json" },
-    { action: "write", kind: "key", feature: "hooks", path: ".claude/settings.json", key: "hooks" },
+    { action: "write", kind: "file", feature: "hooks", path: ".cursor/hooks.json" },
+    { action: "write", kind: "key", feature: "hooks", path: ".cursor/hooks.json", key: "hooks" },
     { action: "write", kind: "file", feature: "mcp", path: ".codex/config.toml" },
     {
       action: "write",
@@ -390,14 +383,14 @@ test("classifyPlan groups setting keys per file and warns on hooks/permissions",
       key: "mcp_servers",
     },
     { action: "write", kind: "file", feature: "hooks", path: ".codex/hooks.json" },
-    { action: "delete", kind: "file", feature: "rules", path: "CLAUDE.local.md" },
+    { action: "delete", kind: "file", feature: "rules", path: "GEMINI.md" },
   ]);
   assert.deepEqual(
     items.map((i) => [i.group, i.path, i.keys?.join(",") ?? "", Boolean(i.warn), i.unsaved ?? ""]),
     [
-      ["delete", "CLAUDE.local.md", "", false, "untracked"],
-      ["setting", ".claude/settings.json", "hooks", true, "untracked"],
+      ["delete", "GEMINI.md", "", false, "untracked"],
       ["setting", ".codex/config.toml", "mcp_servers", false, "untracked"],
+      ["setting", ".cursor/hooks.json", "hooks", true, "untracked"],
       ["create", ".codex/hooks.json", "", false, ""],
     ],
   );
@@ -418,7 +411,7 @@ test("non-TTY install without --rulesync has no rulesync step", async (t) => {
 test("rules init CLI (non-TTY) reports needs_input as JSON with exit code 1", async (t) => {
   const { root, env } = repo(t);
   await assert.rejects(
-    exec(process.execPath, [cli, "rules", "init", "--targets", "claude"], {
+    exec(process.execPath, [cli, "rules", "init", "--targets", "codex"], {
       cwd: root,
       env,
       timeout: 8000,

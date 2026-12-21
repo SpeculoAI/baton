@@ -996,27 +996,27 @@ test("each turn records effective model with source priority stream > arg > conf
   assert.equal(s.turn(argTask.task_id, 1).model, "gpt-6.2-astra");
   assert.equal(s.turn(argTask.task_id, 1).model_source, "arg");
 
-  // Claude with stream init model -> stream beats arg and does not mutate meta.model
+  // Cursor with stream init model -> stream beats arg and does not mutate meta.model
   fs.writeFileSync(
     s.fixture,
     [
       JSON.stringify({
         type: "system",
         subtype: "init",
-        session_id: "claude-s1",
-        model: "claude-opus-5-5",
+        session_id: "cursor-s1",
+        model: "Grok 4.7 256K Extra High",
       }),
       JSON.stringify({
         type: "assistant",
-        message: { model: "claude-opus-5-5", content: [{ type: "text", text: "ok" }] },
+        message: { content: [{ type: "text", text: "ok" }] },
       }),
       JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok" }),
     ].join("\n") + "\n",
   );
-  const streamTask = await s.run("start", "--target", "claude", "--prompt", "hi");
+  const streamTask = await s.run("start", "--target", "cursor", "--prompt", "hi");
   await s.until(streamTask.task_id);
   assert.equal(s.meta(streamTask.task_id).model, undefined);
-  assert.equal(s.turn(streamTask.task_id, 1).model, "claude-opus-5-5");
+  assert.equal(s.turn(streamTask.task_id, 1).model, "Grok 4.7 256K Extra High");
   assert.equal(s.turn(streamTask.task_id, 1).model_source, "stream");
 });
 

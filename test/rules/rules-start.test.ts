@@ -13,27 +13,27 @@ function gitInit(dir: string) {
   spawnSync("git", ["config", "user.name", "t"], { cwd: dir });
 }
 
-test("start --rules check (default): unseen for codex when only CLAUDE.md; prompt unchanged", async (t) => {
+test("start --rules check (default): unseen for codex when only .cursorrules; prompt unchanged", async (t) => {
   const s = sandbox(t);
   gitInit(s.cwd);
-  fs.writeFileSync(path.join(s.cwd, "CLAUDE.md"), "# rules\n");
-  spawnSync("git", ["add", "CLAUDE.md"], { cwd: s.cwd });
+  fs.writeFileSync(path.join(s.cwd, ".cursorrules"), "# rules\n");
+  spawnSync("git", ["add", ".cursorrules"], { cwd: s.cwd });
   spawnSync("git", ["commit", "-qm", "seed"], { cwd: s.cwd });
 
   const started = await s.run<TaskMeta>("start", "--target", "codex", "--prompt", "fix it");
   await s.until(started.task_id);
   const meta = s.meta(started.task_id);
   assert.equal(meta.rules?.mode, "check");
-  assert.deepEqual(meta.rules?.found, ["CLAUDE.md"]);
-  assert.deepEqual(meta.rules?.unseen, ["CLAUDE.md"]);
+  assert.deepEqual(meta.rules?.found, [".cursorrules"]);
+  assert.deepEqual(meta.rules?.unseen, [".cursorrules"]);
   assert.equal(meta.rules?.pointer_injected, false);
   assert.equal(s.turn(started.task_id).prompt, "fix it");
 });
 
-test("start --rules check: cursor sees CLAUDE.md natively → unseen empty", async (t) => {
+test("start --rules check: cursor sees .cursorrules natively → unseen empty", async (t) => {
   const s = sandbox(t);
   gitInit(s.cwd);
-  fs.writeFileSync(path.join(s.cwd, "CLAUDE.md"), "# rules\n");
+  fs.writeFileSync(path.join(s.cwd, ".cursorrules"), "# rules\n");
   const started = await s.run<TaskMeta>(
     "start",
     "--target",
@@ -49,7 +49,7 @@ test("start --rules check: cursor sees CLAUDE.md natively → unseen empty", asy
 
 test("start --rules off: no rules field", async (t) => {
   const s = sandbox(t);
-  fs.writeFileSync(path.join(s.cwd, "CLAUDE.md"), "# rules\n");
+  fs.writeFileSync(path.join(s.cwd, ".cursorrules"), "# rules\n");
   const started = await s.run<TaskMeta>(
     "start",
     "--target",
@@ -87,7 +87,7 @@ test("start --rules invalid: fails and creates no task", async (t) => {
 test("start --rules pointer: first turn injects; reply does not", async (t) => {
   const s = sandbox(t);
   gitInit(s.cwd);
-  fs.writeFileSync(path.join(s.cwd, "CLAUDE.md"), "# rules\n");
+  fs.writeFileSync(path.join(s.cwd, ".cursorrules"), "# rules\n");
   const started = await s.run<TaskMeta>(
     "start",
     "--target",
@@ -101,7 +101,7 @@ test("start --rules pointer: first turn injects; reply does not", async (t) => {
   await s.until(started.task_id);
   const turn1 = s.turn(started.task_id).prompt;
   assert.match(turn1, /does not load automatically/);
-  assert.match(turn1, /CLAUDE\.md/);
+  assert.match(turn1, /\.cursorrules/);
   assert.match(turn1, /fix it$/);
   assert.equal(s.meta(started.task_id).rules?.pointer_injected, true);
 
@@ -253,7 +253,7 @@ test("rulesync check: exit 1 → stale; exit 2 → error; hang → error; task s
 test("start --rules pointer with --scope: order is scope, rules, user prompt", async (t) => {
   const s = sandbox(t);
   gitInit(s.cwd);
-  fs.writeFileSync(path.join(s.cwd, "CLAUDE.md"), "# rules\n");
+  fs.writeFileSync(path.join(s.cwd, ".cursorrules"), "# rules\n");
   fs.writeFileSync(path.join(s.cwd, "keep.txt"), "a\n");
   spawnSync("git", ["add", "-A"], { cwd: s.cwd });
   spawnSync("git", ["commit", "-qm", "seed"], { cwd: s.cwd });

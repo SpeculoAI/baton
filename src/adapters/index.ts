@@ -9,14 +9,13 @@ import {
 } from "#src/types";
 
 import { agy } from "./agy.ts";
-import { claude } from "./claude.ts";
 import { codex } from "./codex.ts";
 import { cursor } from "./cursor.ts";
 import { kimi } from "./kimi.ts";
 
 export { ADAPTER_IDS };
 
-export const adapters = { codex, claude, cursor, agy, kimi } satisfies Record<Target, Adapter>;
+export const adapters = { codex, cursor, agy, kimi } satisfies Record<Target, Adapter>;
 
 export function getAdapter(id: string): Adapter | null {
   const target = ADAPTER_IDS.find((candidate) => candidate === id);

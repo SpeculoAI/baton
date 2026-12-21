@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-// Fake agent CLI for baton tests (codex, claude, cursor-agent, agent). Behaviour comes from FAKE_* env vars:
+// Fake agent CLI for baton tests (codex, cursor-agent, agent, agy, kimi). Behaviour comes from FAKE_* env vars:
 //   FAKE_ARGS_FILE        write argv, one per line
 //   FAKE_INPUT_FILE       write stdin to this file (otherwise stdin is drained)
 //   FAKE_CHILD_PID_FILE   start a grandchild that ignores SIGTERM and write its pid here

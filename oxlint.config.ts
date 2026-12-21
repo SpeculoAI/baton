@@ -2,7 +2,6 @@ import { defineConfig } from "oxlint";
 
 const CONCRETE_ADAPTERS = [
   "#src/adapters/agy",
-  "#src/adapters/claude",
   "#src/adapters/codex",
   "#src/adapters/cursor",
   "#src/adapters/kimi",
@@ -186,14 +185,9 @@ export default defineConfig({
         ],
       },
     },
-    // Temporary exception E1 (CONSTRAINTS.md, expires 2026-12-31): legacy JSON stream `any` in 4 adapters.
+    // Temporary exception E1 (CONSTRAINTS.md, expires 2026-12-31): legacy JSON stream `any` in 3 adapters.
     {
-      files: [
-        "src/adapters/agy.ts",
-        "src/adapters/claude.ts",
-        "src/adapters/cursor.ts",
-        "src/adapters/kimi.ts",
-      ],
+      files: ["src/adapters/agy.ts", "src/adapters/cursor.ts", "src/adapters/kimi.ts"],
       rules: {
         "typescript/no-explicit-any": "off",
       },

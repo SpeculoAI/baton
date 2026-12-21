@@ -40,7 +40,7 @@
 npx @speculoai/baton install
 ```
 
-这条命令会把 `baton` 装成全局命令，并把插件装进你选中的 agent。也可以改用 rulesync 分发，见[用 rulesync 分发 baton](#用-rulesync-分发-baton)。在 TTY 下，`install` / `update` / `uninstall` 会走简短交互（安装时多选、进度、✓/✗），**不再**额外打印 JSON，看退出码即可。脚本 / 非 TTY 仍会在 stdout 输出一个 JSON 对象。`--only <agent>` 可重复（`claude`、`codex`、`cursor`、`agy`、`gemini`），`--force` 重装。`--dry-run` 只打印命令，包括 `install` 期间可能执行的更新步骤。
+这条命令会把 `baton` 装成全局命令，并把插件装进你选中的 agent。也可以改用 rulesync 分发，见[用 rulesync 分发 baton](#用-rulesync-分发-baton)。在 TTY 下，`install` / `update` / `uninstall` 会走简短交互（安装时多选、进度、✓/✗），**不再**额外打印 JSON，看退出码即可。脚本 / 非 TTY 仍会在 stdout 输出一个 JSON 对象。`--only <agent>` 可重复（`codex`、`cursor`、`agy`、`gemini`），`--force` 重装。`--dry-run` 只打印命令，包括 `install` 期间可能执行的更新步骤。
 
 `npm i -g @speculoai/baton` 只升级 CLI。用 `baton update` 或以下命令同时更新 CLI 和已记录的宿主插件。
 
@@ -59,14 +59,14 @@ npx @speculoai/baton@latest update
 在 TTY 下插件装完后（未带 `--only`、`--dry-run`），`install` 会推荐安装 [rulesync](https://github.com/dyoshikawa/rulesync)，让各个 agent 共用同一套规则、MCP、skills 和 hooks。Baton 不依赖它。同一流程也可以单独运行：
 
 ```bash
-baton rules init [--install project|global|skip] [--source claudecode|codexcli|cursor | --template]
+baton rules init [--install project|global|skip] [--source codexcli|cursor|antigravity-cli|kimi-code | --template]
                  [--targets <agent>[,<agent>]] [--yes] [--dry-run]
 ```
 
 1. 找不到 rulesync 时（先查项目 `node_modules/.bin`，再查 PATH）让你选择：装到项目（`npm i -D rulesync`，仅当 git 根目录有 `package.json`）、全局（`npm i -g rulesync`）或跳过。npm 执行完会再检测一次，仍找不到就说明原因并结束。
 2. 不在 git 仓库时只安装不初始化；已有 `.rulesync/` 时提示已初始化并结束。
-3. 已有规则文件（`CLAUDE.md`、`AGENTS.md`、`.cursor/rules`）时，选择从其中一个导入，或从空模板开始。Baton 会清掉 rulesync 模板自带的示例（Codex `:danger-full-access` 配置、示例 MCP 服务器、示例 hook），并删掉内容为空的 MCP/hooks 源文件，避免把你已有的文件清空。`CLAUDE.local.md` 不会被导入。
-4. 没有 `rulesync.jsonc` 时由 Baton 写入：`targets` 取自你的 agent（`claude`→`claudecode`、`codex`→`codexcli`、`cursor`→`cursor`、`agy`→`antigravity-cli`、`kimi`→`kimi-code`），`features` 为 `rules, mcp, subagents, skills, hooks`（不含 `permissions`，它会改写 Codex 的审批设置），`delete: false`。
+3. 已有规则文件（`AGENTS.md`、`.cursor/rules`、`GEMINI.md`）时，选择从其中一个导入，或从空模板开始。Baton 会清掉 rulesync 模板自带的示例（Codex `:danger-full-access` 配置、示例 MCP 服务器、示例 hook），并删掉内容为空的 MCP/hooks 源文件，避免把你已有的文件清空。
+4. 没有 `rulesync.jsonc` 时由 Baton 写入：`targets` 取自你的 agent（`codex`→`codexcli`、`cursor`→`cursor`、`agy`→`antigravity-cli`、`kimi`→`kimi-code`），`features` 为 `rules, mcp, subagents, skills, hooks`（不含 `permissions`，它会改写 Codex 的审批设置），`delete: false`。
 5. 生成前先预览 `rulesync generate`，按覆盖 / 删除 / 修改设置项 / 新建分组，并标出未纳入 git 或有未提交改动的文件；确认后（或 `--yes`）才执行。取消时保留 `.rulesync/` 和 `rulesync.jsonc`，你可以修改后自己运行 `npx rulesync generate`。
 
 非 TTY 下从不提问：缺 rulesync 时需传 `--install`，已有规则文件时需传 `--source` 或 `--template`（否则返回 `status: "needs_input"`，退出码 1）；不带 `--yes` 时结果为 `status: "previewed"`。`install --rulesync project|global|skip` 预先回答安装问题，并让非 TTY 的 install 也执行这一步；结果放在 `rulesync` 字段里，不影响 install 的退出码。
@@ -115,7 +115,7 @@ Baton 就地修改这份 `rulesync.jsonc`：把 SpeculoAI/baton 这条 source �
 
 1. **支持平台**：macOS、Linux 与原生 Windows 10/11（PowerShell 或 cmd；WSL 按 Linux 处理）。
 2. **Node.js** >= 20.17。
-3. 本地已安装并登录至少一个受支持的 Agent CLI（`codex`、`claude`、`agy`、`cursor`、`kimi`）。
+3. 本地已安装并登录至少一个受支持的 Agent CLI（`codex`、`agy`、`cursor`、`kimi`）。
 4. 通过插件市场安装不会把 `baton` 放进 PATH。运行 `/baton:setup`，或执行 `npm install -g @speculoai/baton`。
 5. （可选）本地开发：
    ```bash
@@ -124,37 +124,6 @@ Baton 就地修改这份 `rulesync.jsonc`：把 SpeculoAI/baton 这条 source �
    npm install
    npm run build
    ```
-
----
-
-### Claude Code
-
-Claude Code 原生支持通过插件市场进行扩展。
-
-#### 远程一键安装（推荐）
-
-在系统终端中运行：
-
-```bash
-claude plugin marketplace add https://github.com/SpeculoAI/baton
-claude plugin install baton@speculoai
-```
-
-或者在已开启的 `claude` 交互终端内直接输入 Slash 命令：
-
-```text
-/plugin marketplace add https://github.com/SpeculoAI/baton
-/plugin install baton@speculoai
-```
-
-#### 本地克隆安装
-
-在克隆好的 `baton` 目录下执行：
-
-```bash
-claude plugin marketplace add .
-claude plugin install baton@speculoai
-```
 
 ---
 
@@ -289,9 +258,9 @@ gemini extensions update baton
 
 ---
 
-### 通用 MCP 客户端 (Claude Desktop / Windsurf 等)
+### 通用 MCP 客户端 (Windsurf / Zed 等)
 
-本仓库提供标准的 MCP Stdio 协议服务，可以接入任何兼容 MCP 的客户端（例如 Claude Desktop、Windsurf、Zed、Cline、Roo Code）。
+本仓库提供标准的 MCP Stdio 协议服务，可以接入任何兼容 MCP 的客户端（例如 Windsurf、Zed、Cline、Roo Code）。
 
 在宿主的 MCP 配置文件中添加：
 
@@ -319,10 +288,10 @@ baton agents
 输出示例：
 
 ```json
-{"agents":[{"id":"codex","installed":true,"bin":"/opt/homebrew/bin/codex","version":"codex-cli 0.167.0"},{"id":"claude","installed":true,"bin":"/Users/user/.local/bin/claude","version":"2.1.323 (Claude Code)"},{"id":"cursor","installed":true,"bin":"/Users/user/.local/bin/cursor-agent","version":"2026.11.11-043ef28"},{"id":"agy","installed":true,"bin":"/Users/user/.local/bin/agy","version":"1.5.6"}]}
+{"agents":[{"id":"codex","installed":true,"bin":"/opt/homebrew/bin/codex","version":"codex-cli 0.167.0"},{"id":"cursor","installed":true,"bin":"/Users/user/.local/bin/cursor-agent","version":"2026.11.11-043ef28"},{"id":"agy","installed":true,"bin":"/Users/user/.local/bin/agy","version":"1.5.6"}]}
 ```
 
-只有 `installed: true` 的 Agent 才可以作为派工目标。每条记录都带 `capabilities`：`model`、`effort`、`usage` 是布尔值，`readonly` 为 `os-sandbox`、`agent-enforced`、`degraded` 或 `unsupported`。`list_agents` 返回同一份列表。已注册目标是 `codex`、`claude`、`cursor`、`agy`、`kimi`（上面的 JSON 是节选）。
+只有 `installed: true` 的 Agent 才可以作为派工目标。每条记录都带 `capabilities`：`model`、`effort`、`usage` 是布尔值，`readonly` 为 `os-sandbox`、`agent-enforced`、`degraded` 或 `unsupported`。`list_agents` 返回同一份列表。已注册目标是 `codex`、`cursor`、`agy`、`kimi`（上面的 JSON 是节选）。
 
 ---
 
@@ -338,7 +307,7 @@ baton agents
 
 对宿主说"把这个重构 rescue 给 Codex 做"之类的话，宿主就会用 shell 调 `baton start`，再循环 `baton wait --for 50` 直到结束。技能只依赖 shell 命令，不要求宿主有后台子 Agent。
 
-**路由规则**：用户指定了目标就用指定的；没指定时实现与排错默认派给 `codex`，当前会话本身是 Codex 时改派 `claude`；绝不派给自己。
+**路由规则**：用户指定了目标就用指定的；没指定时实现与排错默认派给 `codex`，当前会话本身是 Codex 时从 `baton agents` 已安装的其它目标里选一个或询问用户；绝不派给自己。
 
 ### 命令行
 
@@ -346,7 +315,7 @@ baton agents
 
 ```bash
 baton agents
-baton start --target <codex|claude|cursor|agy|kimi> [--prompt <text> | stdin] [--file <path>[:N[-M]]]... [--effort low|medium|high|xhigh|ultra]
+baton start --target <codex|cursor|agy|kimi> [--prompt <text> | stdin] [--file <path>[:N[-M]]]... [--effort low|medium|high|xhigh|ultra]
             [--model <id>] [--idle-timeout <秒>] [--max-duration <秒>] [--cwd <dir>]
             [--scope <glob> ...] [--scope-on-violation warn|fail]
             [--mode readonly|write] [--allow-weak] [--isolate] [--allow-dirty]
@@ -367,10 +336,10 @@ baton report [id] [--title <t>] [--body <text>] [--label <name>]... [--submit]  
 baton mcp                             # 启动 MCP 服务（stdio）
 ```
 
-- `--effort`（`low|medium|high|xhigh|ultra`）映射到各家原生参数并在 `reply` 延续：Codex `-c model_reasoning_effort=...`；Claude/Agy `--effort`（`ultra` 映射为 `max`，其余原样传入含 `xhigh`）。Cursor 没有独立的 effort 参数（`cursor-agent` 拒绝 `<id>[effort=...]`），`--target cursor --effort` 会在 `start` 时直接报错；请改选名称自带档位的模型（`cursor-agent --list-models`，如 `gpt-5.3-codex-high`）。Kimi 同样在 `start` 时拒绝 `--effort`，不会忽略。
-- `--model <id>`（Cursor、Codex、Claude、Agy 与 Kimi）：按任务指定模型，写入 meta，`reply` 延续。Codex 在 `exec` 和 `exec resume` 上都传 `-m <id>`（可与 `--effort` 同用）。Claude 每一轮都传 `--model <id>`，因为只带 `--resume` 会回落到默认模型；`sonnet` / `opus` 等别名原样传入，可与 `--effort` 同用。Agy 在新会话和 resume 上都接受 `--model`（用 `agy models` 查看可用 ID）；Agy 大多数模型名已内嵌档位后缀（如 `gemini-4-carbon-high`），若同时传 `--model` 与 `--effort` 且档位冲突，Agy 会直接报错拒绝，只传其一或保持一致即可。Cursor 原样传 `--model <id>`；与 `--effort` 同时使用会报错。Kimi 传 `-m <id>`；与 `--effort` 同时使用会报错。`status` 含 `model`（请求）与 `model_argv`（传给 CLI 的参数）；这不是 provider 确认的“实际模型”。
+- `--effort`（`low|medium|high|xhigh|ultra`）映射到各家原生参数并在 `reply` 延续：Codex `-c model_reasoning_effort=...`；Agy `--effort`（`ultra` 映射为 `max`，其余原样传入含 `xhigh`）。Cursor 没有独立的 effort 参数（`cursor-agent` 拒绝 `<id>[effort=...]`），`--target cursor --effort` 会在 `start` 时直接报错；请改选名称自带档位的模型（`cursor-agent --list-models`，如 `gpt-5.3-codex-high`）。Kimi 同样在 `start` 时拒绝 `--effort`，不会忽略。
+- `--model <id>`（Cursor、Codex、Agy 与 Kimi）：按任务指定模型，写入 meta，`reply` 延续。Codex 在 `exec` 和 `exec resume` 上都传 `-m <id>`（可与 `--effort` 同用）。Agy 在新会话和 resume 上都接受 `--model`（用 `agy models` 查看可用 ID）；Agy 大多数模型名已内嵌档位后缀（如 `gemini-4-carbon-high`），若同时传 `--model` 与 `--effort` 且档位冲突，Agy 会直接报错拒绝，只传其一或保持一致即可。Cursor 原样传 `--model <id>`；与 `--effort` 同时使用会报错。Kimi 传 `-m <id>`；与 `--effort` 同时使用会报错。`status` 含 `model`（请求）与 `model_argv`（传给 CLI 的参数）；这不是 provider 确认的“实际模型”。
 - `--idle-timeout` 默认 600：连续这么久没有任何输出字节才停掉。`--max-duration` 默认不限。两者都按单轮计时，`reply` 开新一轮时重新计时。
-- **`--mode readonly|write`（默认 `write`）：** 映射到各家只读参数（Codex `--sandbox read-only`、Claude `--permission-mode plan`、Cursor `--mode ask`、Agy `--mode plan`）。写入 meta，`reply` 延续。Baton 在每轮开始时（`start` 和 `reply`）重新获取 Git 基线。若相对该基线存在净变更，`success` 会变为 `readonly_violation`，变更路径会记录在 `readonly_violations` 中。只读任务无法使用 `--isolate`，因此本轮执行期间宿主在同一工作树中的改动也会计入。无映射的目标默认拒绝，需显式 `--allow-weak`。**兼容性：** 新增终态 `readonly_violation`。
+- **`--mode readonly|write`（默认 `write`）：** 映射到各家只读参数（Codex `--sandbox read-only`、Cursor `--mode ask`、Agy `--mode plan`）。写入 meta，`reply` 延续。Baton 在每轮开始时（`start` 和 `reply`）重新获取 Git 基线。若相对该基线存在净变更，`success` 会变为 `readonly_violation`，变更路径会记录在 `readonly_violations` 中。只读任务无法使用 `--isolate`，因此本轮执行期间宿主在同一工作树中的改动也会计入。无映射的目标默认拒绝，需显式 `--allow-weak`。**兼容性：** 新增终态 `readonly_violation`。
   - **macOS + Codex 只读：** Codex 自带的 Seatbelt 沙箱禁止写 `/tmp`，Apple 的 `/usr/bin/git` shim 会打印 `couldn't create cache file '/tmp/xcrun_db-…' (errno=Operation not permitted)`，且每次调用多花约 2 秒重新解析工具链。git 命令本身仍以 0 退出、输出正确。Baton 改不了 Codex 的沙箱规则；想去掉这些噪音，就让 worker 的 PATH 先找到真实的 git（Homebrew 的 `/opt/homebrew/bin/git`，或 `xcrun -f git` 所在目录）。
 - **`--isolate` / `--allow-dirty`（仅 write）：** `--isolate` 从 `HEAD` 创建任务 worktree（分支 `baton/task-<id8>`），并把 `worktree.path`、`worktree.branch`、`worktree.source_cwd` 和起点提交 `worktree.base_sha` 记入任务。`reply` 在同一 worktree 继续，从源目录执行 `ls` 仍能看到该任务。任务的改动留在 worktree 中，可用 `baton apply` 收回。在有未提交改动的工作区中原地运行 write 任务会返回 `dirty_worktree` 和 `dirty_paths`，除非传入 `--allow-dirty`。两个选项互斥，均不能与 `--mode readonly` 并用。
   - **默认选择。** PATH 上有 Worktrunk（`wt`）时自动使用它，记录 `worktree.provider: "worktrunk"`。Worktrunk 按 `.config/wt.toml` 和 `.worktreeinclude` 处理环境准备，支持写时复制（CoW）和 hooks，Baton 不会绕过 hook 审批。
@@ -471,13 +440,12 @@ JSON 输出是稳定接口，后续版本只增加字段，已有字段的名称
 
 | 目标 | 原生项目规则 | rulesync id | Baton 会提示的加载关卡 |
 |---|---|---|---|
-| `claude` | `CLAUDE.md`、`.claude/CLAUDE.md`、`CLAUDE.local.md`（仅当这三者都不存在时才读 `AGENTS.md`） | `claudecode` | Baton 走 `-p`，项目 `.mcp.json` 按文档会直接加载，不写 mcp 关卡 |
 | `codex` | `AGENTS.md`、`AGENTS.override.md` | `codexcli` | 项目 `.codex/config.toml`（MCP）需要项目被信任；hooks 需要事先信任。baton worktree 是独立路径，不继承主仓库的 `trust_level` |
-| `cursor` | `AGENTS.md`、`CLAUDE.md`、`.cursor/rules`、`.cursorrules` | `cursor` | 项目 MCP 需要 `--approve-mcps`（Baton 只传了 `--trust`） |
+| `cursor` | `AGENTS.md`、`.cursor/rules`、`.cursorrules` | `cursor` | 项目 MCP 需要 `--approve-mcps`（Baton 只传了 `--trust`） |
 | `agy` | `AGENTS.md`、`GEMINI.md`、`.agents/*`、`.agent/rules` | `antigravity-cli` | 未调研 |
 | `kimi` | `AGENTS.md`、`.kimi-code/AGENTS.md`（从 git 根到 cwd 的每一级；2026-11-26 用 kimi 2.8.0 实测） | `kimi-code` | 项目 `.kimi-code/mcp.json` 只在工作区已被信任（或设置了 `KIMI_CODE_TRUST_WORKSPACE=1`）时才在 `kimi -p` 下加载，Baton 两者都不替你设；rulesync 只生成全局的 kimi hooks（`--global`） |
 
-**已知限制：** Baton 不读 `~/.codex/config.toml`，因此检测不到 Codex 的 `project_doc_fallback_filenames` 与显式 `trust_level`（即便你配置了回退读 `CLAUDE.md`，仍可能报告为 `unseen`）。可用 `codex debug prompt-input` 自查实际加载的指令。用户级全局规则（如 `~/.claude/CLAUDE.md`）不在本版范围。
+**已知限制：** Baton 不读 `~/.codex/config.toml`，因此检测不到 Codex 的 `project_doc_fallback_filenames` 与显式 `trust_level`（即便你配置了回退规则文件，仍可能报告为 `unseen`）。可用 `codex debug prompt-input` 自查实际加载的指令。用户级全局规则（如 `~/.codex/AGENTS.md`）不在本版范围。
 
 ### 状态与存活判定
 
@@ -520,8 +488,8 @@ baton reply <id> --as human --prompt "选 A"
 - 可重复传入 `--scope <glob>`，替换允许修改的路径，并将新范围加入下一轮提示词。Baton 在该轮开始前从任务的 Git 工作区重新取得范围基线。基线中已有的改动不计入新范围的越界检查。
 - 传入 `--scope-on-violation warn|fail` 可更改越界策略。只改策略时，任务必须已有范围，原基线继续使用。替换范围时若省略策略，则沿用原策略，未设置过时默认为 `warn`。
 - 传入 `--check "<cmd>"` 可替换验收命令。空字符串或纯空白会清除它。范围、策略和验收命令的更新从下一轮起持续生效。
-- 传入 `--model <id>` 可为后续轮次切换模型（`cursor`、`codex`、`claude`、`agy`、`kimi`）；传空字符串或纯空白清除覆盖，回到 CLI 默认配置。
-- 传入 `--effort <low|medium|high|xhigh|ultra>` 可为后续轮次切换思考档位（`codex`、`claude`、`agy`；`claude`/`agy` 上 `ultra` 映射为 `max`）；传空字符串（`""`）清除覆盖，回到 CLI 默认配置。
+- 传入 `--model <id>` 可为后续轮次切换模型（`cursor`、`codex`、`agy`、`kimi`）；传空字符串或纯空白清除覆盖，回到 CLI 默认配置。
+- 传入 `--effort <low|medium|high|xhigh|ultra>` 可为后续轮次切换思考档位（`codex`、`agy`；`agy` 上 `ultra` 映射为 `max`）；传空字符串（`""`）清除覆盖，回到 CLI 默认配置。
 - 每一轮的作者、输入、实际生效 `model` / `model_source` 和结果都记在 `turns/<n>.json`，事后可回看。
 
 遇到 `quota_exceeded` 或 supervisor 意外退出，等额度重置或运行环境恢复后，有会话的任务可运行 `baton reply <id> --prompt "继续"`。Baton 会在原会话继续，`--isolate` 任务也会复用原 worktree。任务成功后，照常用 `baton apply <id>` 收回隔离任务的改动。旧版 Baton 已记录为 `failed` 的任务缺少此流程所需的失败原因标记。
@@ -573,10 +541,9 @@ MCP 是同一套逻辑的薄壳，进程里不存任何任务状态，重启 MCP
 | `codex` | `turn.completed.usage` | `input_tokens` | `cached_input_tokens` | `output_tokens` | `reasoning_output_tokens` |
 | `cursor` | `result.usage` | `inputTokens + cacheReadTokens + cacheWriteTokens` | `cacheReadTokens` | `outputTokens` | `reasoningTokens` |
 | `agy` | `result.usage` | `input_tokens + cache_read_tokens` | `cache_read_tokens` | `output_tokens` | `thinking_tokens` |
-| `claude` | `result.usage` | `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` | `cache_read_input_tokens` | `output_tokens` | `output_tokens_details.thinking_tokens` |
 | `kimi` | 不报告用量 | — | — | — | — |
 
-一轮有多个用量快照时，取最后一个。Cursor 和 Claude 报告本轮值。Codex 和 Agy 报告会话累计值，续轮减去上一轮快照按同一口径换算后的值，`raw` 仍保留本轮累计快照。缺少上一轮快照或必填字段没有有效差值时，省略 `usage`。`reasoning` 没有有效差值时省略。孤儿收尾不补写指标。
+一轮有多个用量快照时，取最后一个。Cursor 报告本轮值。Codex 和 Agy 报告会话累计值，续轮减去上一轮快照按同一口径换算后的值，`raw` 仍保留本轮累计快照。缺少上一轮快照或必填字段没有有效差值时，省略 `usage`。`reasoning` 没有有效差值时省略。孤儿收尾不补写指标。
 
 `events.jsonl` 的 `tool_call` 事件带 `kind`。shell 调用还可能带根据命令推断的 `intent`（`explore` 或 `verify`）。`usage` 事件记录从 CLI 换算出的快照，续轮差分在汇总时计算。`baton tail` 的人读格式显示为 `usage in=… cached=… out=…[ reasoning=…]`，方括号中的部分仅在有 `reasoning` 时显示。
 
@@ -587,7 +554,6 @@ MCP 是同一套逻辑的薄壳，进程里不存任何任务状态，重启 MCP
 | Agent | 首次调用 | 续会话 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **Codex** | `codex exec --json --color never --approve-for-me --skip-git-repo-check --cd <cwd> -` | `codex exec resume --json <thread_id> -` | write 用 `--approve-for-me`（与 `--sandbox` 互斥）；readonly 首轮用 `--sandbox read-only`；`exec resume` 无 sandbox 参数，也不接受 `--cd`、`--color` |
-| **Claude Code** | `claude -p --output-format stream-json --verbose --permission-mode acceptEdits --permission-prompts none` | 追加 `--resume <session_id>` | readonly → `--permission-mode plan`；`stream-json` 在 `-p` 下必须配 `--verbose`；hook 事件不进事件流 |
 | **Cursor** | `cursor-agent --print --force --trust --output-format stream-json --workspace <cwd>` | 追加 `--resume <session_id>` | readonly → `--mode ask`（去掉 `--force`，保留 `--trust`）；优先找 `cursor-agent`，再找 `agent`，不调用 IDE 的 `cursor` |
 | **Antigravity (agy)** | `agy --print= --mode accept-edits --input-format stream-json --output-format stream-json`（提示词走 stdin） | 追加 `--conversation <id>` | readonly → `--mode plan`；回复是逐字增量，完整文本取自最终 `result` |
 | **Kimi Code (kimi)** | `kimi -p <prompt> --output-format stream-json [-m <model>]`（提示词走 argv：`kimi -p` 不能从 stdin 读） | 追加 `-S <session_id>`（每轮都会再传 `-m`） | 没有只读映射：`-p` 固定按 auto 权限运行且不接受 `--plan`，所以 `--mode readonly` 必须加 `--allow-weak`，只靠事后的 `readonly_violation` 检查；`--effort` 在 `start` 时被拒绝，不会忽略；会话 id 只在最后一行给出，turn 中途被取消或超时就拿不到，之后的 `reply` 会开一个新的 kimi 会话；服务端出错时只有 `Prompt turn ended with reason: failed` 和 kimi 打印的 `See log:` 路径；提示词作为参数传入，本机其他用户能在进程列表（`ps`）里看到；Linux 上超过 128 KiB（`MAX_ARG_STRLEN`）的提示词会以 `E2BIG` 启动失败 |
@@ -609,7 +575,6 @@ MCP 是同一套逻辑的薄壳，进程里不存任何任务状态，重启 MCP
 | 执行者 | write 模式参数 | 效果 |
 |---|---|---|
 | Codex | `--approve-for-me` | 工作区可写沙箱；改文件与跑命令不再询问 |
-| Claude Code | `--permission-mode acceptEdits --permission-prompts none` | 文件编辑自动接受 |
 | Cursor | `--force --trust` | 命令与编辑无需确认 |
 | Antigravity | `--mode accept-edits` | 编辑自动接受 |
 | Kimi Code | `-p`（自带 auto 权限） | 文件编辑和 shell 命令都不询问直接执行；kimi 配置里的 deny 规则仍然生效 |

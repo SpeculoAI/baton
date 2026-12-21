@@ -32,9 +32,9 @@ test("显式禁用时跳过生成并按顺序报告缺少的根规则", (t) => {
   fs.mkdirSync(path.join(repo, ".agents", "rules"), { recursive: true });
   fs.mkdirSync(path.join(repo, ".cursor", "rules"), { recursive: true });
   fs.writeFileSync(path.join(repo, ".cursor", "rules", "rule.mdc"), "规则");
-  fs.writeFileSync(path.join(repo, "CLAUDE.md"), "");
+  fs.writeFileSync(path.join(repo, "GEMINI.md"), "");
   fs.writeFileSync(path.join(repo, "AGENTS.md"), "");
-  fs.writeFileSync(path.join(worktree, "CLAUDE.md"), "");
+  fs.writeFileSync(path.join(worktree, "GEMINI.md"), "");
   fakeBin(path.join(worktree, "node_modules", ".bin"), "rulesync", "process.exitCode = 1;");
 
   assert.deepEqual(applyWorktreeRulesync(repo, worktree, { disabled: true }), {
@@ -110,7 +110,7 @@ test("生成失败时返回脱敏且截断的错误并报告仍然缺失的规�
   const { repo, worktree } = fixture(t);
   fs.mkdirSync(path.join(worktree, ".rulesync"));
   fs.writeFileSync(path.join(repo, "AGENTS.md"), "");
-  fs.writeFileSync(path.join(repo, "CLAUDE.md"), "");
+  fs.writeFileSync(path.join(repo, "GEMINI.md"), "");
   fakeBin(
     path.join(worktree, "node_modules", ".bin"),
     "rulesync",
@@ -123,7 +123,7 @@ process.exitCode = 1;`,
   assert.deepEqual(applyWorktreeRulesync(repo, worktree), {
     rulesync: "error",
     detail: `Bearer [REDACTED] ${"x".repeat(220)}`.slice(0, 200),
-    missing: ["CLAUDE.md"],
+    missing: ["GEMINI.md"],
     dirtied: [],
   });
 });
